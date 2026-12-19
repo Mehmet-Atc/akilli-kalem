@@ -1,20 +1,23 @@
-"""Türkçe bilgisi: hangi harf dizilişleri Türkçede olasıdır? Küçük bir kelime listesinden öğrenilir."""
+"""Language knowledge: which letter sequences are likely? Learned from a small word list."""
 import math
 import os
 from collections import Counter
 
+KLASOR = os.path.dirname(os.path.abspath(__file__))
 KUCUK = str.maketrans("Iİ", "ıi")
-HARFLER = "abcçdefgğhıijklmnoöprsştuüvyz"
-
-
-def kucult(m):
-    return m.translate(KUCUK).lower()
+TR, EN = "tr", "en"
+SOZLUK = {TR: "sozluk.txt", EN: "sozluk_en.txt"}
+KULLANILMAYAN = {TR: "", EN: "ıİğĞşŞçÇöÖüÜ"}       # letters that do not exist in this language
+SEYREK = {TR: "qwxQWX", EN: ""}
+ALISTIRMA = {TR: "abcçdefgğhıijklmnoöprsştuüvyzABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ0123456789",
+             EN: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
 
 
 class Dil:
-    def __init__(self, dosya=os.path.join(os.path.dirname(os.path.abspath(__file__)), "sozluk.txt"), disarida=()):
-        with open(dosya, encoding="utf-8") as f:
-            self.kelimeler = set(f.read().split()) - {kucult(k) for k in disarida}
+    def __init__(self, dil=TR, disarida=()):
+        self.ad, self.seyrek = dil, SEYREK[dil]
+        with open(os.path.join(KLASOR, SOZLUK[dil]), encoding="utf-8") as f:
+            self.kelimeler = set(f.read().split()) - {self.kucult(k) for k in disarida}
         self.uc, self.iki, self.tek = Counter(), Counter(), Counter()
         for k in self.kelimeler:
             k = "^^" + k + "$"
@@ -30,9 +33,12 @@ class Dil:
         self.top = sum(self.tek.values())
         self.bellek = {}
 
+    def kucult(self, m):
+        return m.translate(KUCUK).lower() if self.ad == TR else m.lower()
+
     def puan(self, metin):
-        """Rastgele dizilişe göre ne kadar Türkçe? Artı: olası, eksi: olası değil. Yalnızca harflerden oluşan metinler için."""
-        m = kucult(metin)
+        """How typical is the text compared with a random sequence? Positive: likely, negative: unlikely. Only for texts made of letters."""
+        m = self.kucult(metin)
         if m in self.bellek:
             return self.bellek[m]
         k, p = "^^" + m + "$", 0.0

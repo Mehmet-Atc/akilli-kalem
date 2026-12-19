@@ -1,4 +1,4 @@
-"""Ortak görünüm: renkler, düğmeler, ipuçları."""
+"""Shared look: colours, buttons, tooltips."""
 import tkinter as tk
 
 PANEL, KENAR, YAZI, VURGU, UZERI, SOLUK = "#FBFBF8", "#D5D6CF", "#22302B", "#0F6B57", "#E6ECE8", "#6C7771"
@@ -6,7 +6,7 @@ SIMGE = "Segoe MDL2 Assets"
 
 
 class Dugme(tk.Frame):
-    """Düz düğme: isteğe bağlı simge ve yazı, seçili durumu, ipucu."""
+    """Flat button: optional icon and text, selected state, tooltip."""
     def __init__(self, ust, yazi="", simge=None, is_=None, ipucu=None, yazi_tipi=("Segoe UI", 10), zemin=PANEL, pay=(8, 4), olcek=1.0):
         super().__init__(ust, bg=zemin, highlightthickness=1, highlightbackground=zemin, highlightcolor="#E0A100", takefocus=True, cursor="hand2")
         self.zemin, self.is_, self.secili, self.etkin, self.parcalar = zemin, is_, False, True, []
@@ -78,7 +78,7 @@ class Ipucu:
 
 
 def kutu_pencere(ust):
-    """Kenarlıklı, başlıksız, hep üstte duran küçük pencere. (pencere, içerik) döndürür."""
+    """Small always-on-top window with a border and no title. Returns (window, content)."""
     p = tk.Toplevel(ust)
     p.wm_withdraw()
     p.wm_overrideredirect(True)

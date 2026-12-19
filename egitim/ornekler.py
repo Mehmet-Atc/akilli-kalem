@@ -1,6 +1,6 @@
-"""Örnek harfler: elle tanımlı yazılışlar + yazı tiplerinden çıkarılan iskeletler + fareye benzer bozma.
+"""Sample letters: hand-made shapes + skeletons extracted from fonts + mouse-like distortion.
 
-Ölçü birimi: büyük harf üstü 0, küçük harf üstü 40, taban 100, kuyruk altı 135.
+Units: top of capitals 0, top of small letters 40, baseline 100, bottom of descenders 135.
 """
 import os
 import sys
@@ -11,7 +11,7 @@ import numpy as np
 KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, KOK)
 
-SINAV = ["Ink Free", "Bradley Hand ITC", "Comic Sans MS", "MV Boli"]      # ölçümde eğitime katılmaz
+SINAV = ["Ink Free", "Bradley Hand ITC", "Comic Sans MS", "MV Boli"]      # left out of training when measuring
 TIPLER = ["Segoe Print", "Segoe Script", "Kristen ITC", "Lucida Handwriting Italic", "Informal Roman", "Tempus Sans ITC",
           "Viner Hand ITC", "Papyrus", "Maiandra GD", "Arial", "Calibri", "Candara", "Century Gothic", "Corbel", "Segoe UI",
           "Tahoma", "Trebuchet MS", "Verdana", "Tw Cen MT", "Gill Sans MT", "Eras Medium ITC", "Lucida Sans", "Berlin Sans FB",
@@ -72,13 +72,13 @@ def elle():
     return [(h, "el", c) for h, l in d.items() for c in l]
 
 
-# ---- Yazı tipinden iskelet çıkarma ----
+# ---- Extracting skeletons from fonts ----
 DX = [0, 1, 1, 1, 0, -1, -1, -1]
 DY = [-1, -1, 0, 1, 1, 1, 0, -1]
 
 
 def _incelt(m):
-    """Zhang-Suen inceltme, ardından sahte kavşak yaratan merdiven köşelerini atma."""
+    """Zhang-Suen thinning, then removal of staircase corners that would create false junctions."""
     while True:
         degisti = False
         for faz in (0, 1):
@@ -113,7 +113,7 @@ def _incelt(m):
 
 
 def _izle(m):
-    """İskelet piksellerini çizgilere dönüştürür: önce uç ve kavşaklardan, sonra kapalı halkalardan."""
+    """Turns skeleton pixels into strokes: first from ends and junctions, then from closed loops."""
     piksel = {(int(x), int(y)) for y, x in zip(*np.nonzero(m))}
 
     def komsu(p):
@@ -162,7 +162,7 @@ def _izle(m):
 
 
 def _birlestir(c):
-    """Kavşakta kopan parçaları kalemin gideceği yönde birleştirir: en düz devam eden iki uç tek çizgi olur."""
+    """Joins pieces broken at a junction the way a pen would continue: the two straightest ends become one stroke."""
     c = list(c)
 
     def yon(k, bas):
@@ -177,7 +177,7 @@ def _birlestir(c):
                 (i, bi, pi, yi), (j, bj, pj, yj) = uc[a], uc[b]
                 if i == j or np.hypot(*(pi - pj)) > 5:
                     continue
-                duz = -float(yi @ yj)           # 1: tam düz devam
+                duz = -float(yi @ yj)           # 1: perfectly straight continuation
                 yalniz = sum(np.hypot(*(u[2] - pi)) <= 5 for u in uc) == 2
                 if (duz > .8 or yalniz) and (en is None or duz > en[0]):
                     en = (duz, i, bi, j, bj)
@@ -209,7 +209,7 @@ def yazi_tipi(ad):
         return []
     f = pygame.freetype.Font(yol, 100)
     f.antialiased = True
-    # Boy, tipik büyük harflere göre ayarlanır (tek harfe bakmak yanıltır: Ink Free'de H çok uzundur).
+    # Size is set from typical capitals (one letter can mislead: H is very tall in Ink Free).
     f.size = 100 * 90 / max(20, float(np.median([f.render(h, (0, 0, 0))[1].height for h in "BDEFNPRTUZ"])))
     s = []
     for h in TIP_HARFLERI:
@@ -243,9 +243,9 @@ def esit_aralik(c, adim):
     return np.stack([np.interp(h, u, c[:, 0]), np.interp(h, u, c[:, 1])], 1)
 
 
-# ---- Ölçüm için tek harf bozma (eğitimdeki toplu bozmadan ayrı kod, daha sert) ----
+# ---- Distorting a single letter for measurement (separate from the batch version, harsher) ----
 def boz(cizim, r, z, olcek):
-    """zorluk z: 1 = dikkatli fare, 2 = normal fare yazısı, 3 = çok kötü yazı. Tam sayı piksel döner."""
+    """difficulty z: 1 = careful mouse, 2 = normal mouse writing, 3 = very messy. Returns whole pixels."""
     don, egik = r.normal(0, .04 * z), r.normal(0, .07 * z)
     en, boy = max(.5, 1 + r.normal(0, .1 * z)), 1 + r.normal(0, .05 * z)
     f, dalga, faz = .02 + r.random() * .05, 2.1 * z * r.random(), r.random(2) * 6

@@ -1,5 +1,5 @@
-"""Windows'a gerçek fare olayları göndererek dener: yazma, araç çubuğu düğmesi, tıklamanın alta geçmesi.
-Kullanım: python test/gercek_fare_testi.py <resim.png> [model]. Çalışırken fareye dokunma (yaklaşık 10 sn)."""
+"""Tests by sending real mouse events to Windows: writing, toolbar button, partial eraser, click-through.
+Usage: python test/gercek_fare_testi.py <picture.png> [model]. Do not touch the mouse while it runs (about 12 s)."""
 import ctypes
 import os
 import sys
@@ -19,6 +19,7 @@ from kalem.ogeler import YaziOge
 
 ctypes.WinDLL("shcore").SetProcessDpiAwareness(1)
 u32 = ctypes.WinDLL("user32")
+U.ceviri.windows_dili = lambda: "tr"
 el = {}
 for h, _, c in O.elle():
     el.setdefault(h, []).append(c)
@@ -26,19 +27,19 @@ r, hata = np.random.default_rng(4), []
 
 
 def kontrol(ad, sart, ek=""):
-    print(("GEÇTİ  " if sart else "KALDI  ") + ad, ek)
+    print(("PASS  " if sart else "FAIL  ") + ad, ek)
     if not sart:
         hata.append(ad)
 
 
 gonderilen = []
 elle_hareket = [0]
-dugme_sayisi = [0, 0]           # Windows'un gördüğü basma, bırakma
-test_sayisi = [0, 0]            # testin gönderdiği
+dugme_sayisi = [0, 0]           # presses and releases seen by Windows
+test_sayisi = [0, 0]            # sent by the test
 
 
 def _say():
-    """Deneme sırasında gerçek fareden gelen olayları sayar (içeriği kaydetmez); sonuç yalnızca sayı 0 ise güvenilirdir."""
+    """Counts events from the physical mouse during the test (contents are not stored); the result is only reliable if this is 0."""
     from ctypes import wintypes as w
     h = ctypes.WinDLL("user32")
 
@@ -63,7 +64,7 @@ def _say():
 
 
 def git(x, y):
-    """İmleci ışınlamak yerine Windows'a gerçek fare hareketi gönderir."""
+    """Sends a real mouse movement to Windows instead of teleporting the cursor."""
     en, boy = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
     gonderilen.append((int(x), int(y)))
     u32.mouse_event(0x8001, (int(x) * 65536 + en - 1) // en, (int(y) * 65536 + boy - 1) // boy, 0, 0)
@@ -106,7 +107,7 @@ def yaz(metin, x, taban, boy):
 
 
 def surdur(u, is_):
-    """Fare olaylarını ayrı iş parçacığında gönderirken pencereyi canlı tutar."""
+    """Keeps the window alive while mouse events are sent from another thread."""
     t = threading.Thread(target=is_)
     t.start()
     while t.is_alive():
@@ -138,39 +139,57 @@ with tempfile.TemporaryDirectory() as g:
     u.zemin_degistir()
     dur(u, .5)
     surdur(u, lambda: yaz("çiçek", 200, 300, 100))
-    dur(u, 2)                                   # bekleme süresi dolunca kendiliğinden dönüşmeli
+    dur(u, 2)                                   # should convert by itself once the waiting time is over
     l = [o.metin for o in u.ogeler if isinstance(o, YaziOge)]
-    kontrol("gerçek fareyle yazılan kelime kendiliğinden dönüştü", l == ["çiçek"], l)
+    kontrol("word written with the real mouse converted by itself", l == ["çiçek"], l)
     if not l:
-        print('hiç çizim yok; bekleyen', len(u.bekleyen), 'işlenen', len(u.islenen), 'araç', u.arac)
+        print('no drawing; waiting', len(u.bekleyen), 'processing', len(u.islenen), 'tool', u.arac)
         u.ogeler = [U.YaziOge('?', 'Segoe UI', '#111111', 0, 0, 50, [[(0, 0)]], 1, 0, [])]
     yakalanan = [p for c in u.ogeler[0].murekkep for p in c]
     uzak = [p for p in yakalanan if min(max(abs(p[0] - q[0]), abs(p[1] - q[1])) for q in gonderilen) > 2]
-    print(f"gönderilen {len(gonderilen)}, yakalanan {len(yakalanan)}, gönderilmemiş (dışarıdan gelen) nokta {len(uzak)}", [len(c) for c in u.ogeler[0].murekkep])
-    print("ilk çizgideki nokta sayısı:", len(u.ogeler[0].murekkep[0]), "| ortalama:", round(sum(map(len, u.ogeler[0].murekkep)) / len(u.ogeler[0].murekkep), 1))
+    print(f"sent {len(gonderilen)}, captured {len(yakalanan)}, points from elsewhere {len(uzak)}", [len(c) for c in u.ogeler[0].murekkep])
+    print("points in the first stroke:", len(u.ogeler[0].murekkep[0]), "| average:", round(sum(map(len, u.ogeler[0].murekkep)) / len(u.ogeler[0].murekkep), 1))
     if l != ["çiçek"]:
         print([(len(c), tuple(map(round, sinir([c])))) for c in u.ogeler[0].murekkep])
     surdur(u, lambda: yaz("Güneş", 200, 520, 100))
     dur(u, 2)
     l = [o.metin for o in u.ogeler if isinstance(o, YaziOge)]
-    kontrol("ikinci kelime", l[1:] == ["Güneş"], l)
+    kontrol("second word", l[1:] == ["Güneş"], l)
     dur(u, .3)
     e = U.K.ekran_goruntusu(u.en, u.boy)
     e.png(sys.argv[1])
     e.sil()
-    d = u.oneri.winfo_children()[0].winfo_children()[0]      # ilk seçenek düğmesi
+    d = u.oneri.winfo_children()[0].winfo_children()[0]      # first suggestion button
     bek = d.parcalar[0].cget("text")
     x, y = d.winfo_rootx() + d.winfo_width() // 2, d.winfo_rooty() + d.winfo_height() // 2
     h = u32.WindowFromPoint(ctypes.wintypes.POINT(x, y))
     kok = u32.GetAncestor(ctypes.c_void_p(h), 2)
-    ad = {U.K.pencere_no(p): n for p, n in ((u.girdi, "girdi"), (u.oneri, "öneri"), (u.cubuk, "çubuk"), (u.goruntu, "görüntü"))}.get(kok, "başka program")
+    ad = {U.K.pencere_no(p): n for p, n in ((u.girdi, "input"), (u.oneri, "suggestions"), (u.cubuk, "toolbar"), (u.goruntu, "view"))}.get(kok, "another program")
     dugme(u, d)
     dur(u, .3)
-    kontrol("seçenek düğmesi tıklanınca düzeltildi", [o.metin for o in u.ogeler if isinstance(o, YaziOge)][-1] == bek, f"{bek} (tıklanan pencere: {ad}, kutu açık mı: {u.oneri is not None})")
+    kontrol("clicking a suggestion corrected the text", [o.metin for o in u.ogeler if isinstance(o, YaziOge)][-1] == bek, f"{bek} (clicked window: {ad}, box open: {u.oneri is not None})")
     d = u.d_arac[U.KALEM]
     dugme(u, d)
     dur(u, .2)
-    kontrol("araç çubuğu düğmesi", u.arac == U.KALEM, u.arac)
+    kontrol("toolbar button", u.arac == U.KALEM, u.arac)
+    dugme(u, u.d_arac[U.SILGI])
+    dur(u, .3)
+    dugme(u, u.silgi_dugmeleri[U.KISMI])
+    dur(u, .2)
+    o = u.ogeler[0]
+    k, adim = o.kutu(), len(u.geri)
+
+    def kazi():
+        git((k[0] + k[2]) / 2, k[1] - 20)
+        time.sleep(.05)
+        bas()
+        for i in range(40):
+            git((k[0] + k[2]) / 2, k[1] - 20 + i * (k[3] - k[1] + 40) / 39)
+            time.sleep(.006)
+        birak()
+    surdur(u, kazi)
+    dur(u, .3)
+    kontrol("partial eraser with the real mouse", u.ayar["silgi"] == U.KISMI and u.ogeler[0].metin == o.metin and u.ogeler[0].silinen and len(u.geri) == adim + 1)
     d = u.d_arac[U.FARE]
     dugme(u, d)
     dur(u, .2)
@@ -178,10 +197,10 @@ with tempfile.TemporaryDirectory() as g:
     u32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
     pid = ctypes.wintypes.DWORD()
     u32.GetWindowThreadProcessId(ctypes.c_void_p(u32.WindowFromPoint(ctypes.wintypes.POINT(u.en // 2, u.boy // 2))), ctypes.byref(pid))
-    kontrol("fare kipinde tıklama alttaki programa gidiyor", u.arac == U.FARE and pid.value != os.getpid())
-    kontrol("hata kaydı yok", not os.path.exists(os.path.join(U.VERI, "hata.txt")))
+    kontrol("in mouse mode clicks reach the program underneath", u.arac == U.FARE and pid.value != os.getpid())
+    kontrol("no error log", not os.path.exists(os.path.join(U.VERI, "hata.txt")))
     u.cik(False)
 u32.SetCursorPos(eski.x, eski.y)
-print("gerçek fareden gelen olay:", elle_hareket[0], "| basma/bırakma: test", test_sayisi, "Windows", dugme_sayisi)
-print("SONUÇ:", "hepsi geçti" if not hata else hata)
+print("events from the physical mouse:", elle_hareket[0], "| press/release: test", test_sayisi, "Windows", dugme_sayisi)
+print("RESULT:", "all passed" if not hata else hata)
 sys.exit(bool(hata))

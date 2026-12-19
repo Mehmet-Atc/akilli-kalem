@@ -1,5 +1,5 @@
-"""Doğruluk ölçümü.  Kullanım: python test/olcum.py <model.bin> [tekrar]
-Model "sakla" ile eğitildiyse sınav yazı tipleri onun hiç görmediği şekillerdir."""
+"""Accuracy measurement.  Usage: python test/olcum.py <model.bin> [repeats]
+If the model was trained with "sakla", it has never seen the shapes of the exam fonts."""
 import multiprocessing as mp
 import os
 import sys
@@ -19,13 +19,17 @@ from kalem.motor import BILINMIYOR, Motor, Olcu, hazirla
 from kalem.ogrenme import Ogrenme
 from kalem.windows_tani import WindowsTani
 
-# Bu kelimeler ölçüm sırasında sözlükten çıkarılır: program onları ezbere bilmiyor sayılır.
+# These words are removed from the dictionary while measuring, so the program does not know them by heart.
 KELIMELER = ("merhaba okul öğretmen çiçek şeker güneş ağaç kitap defter kalem Ankara İstanbul Türkiye matematik bugün hava ödev soru cevap "
              "sınıf Ali Ayşe yazı ıspanak fare bilgisayar üçgen toplam Mehmet OKUL 125 2026 3+5=8 12-7=5 48").split()
 
 
 if os.environ.get("GUVEN"):
     motor_modulu.GUVEN = float(os.environ["GUVEN"])
+
+
+INGILIZCE = ("window question yellow quickly example because through knowledge beautiful winter writing exam school happy number triangle Michael London "
+             "keyboard jungle puzzle wizard fix question five zebra Monday I'm HELLO quiet box away view 125 2026 3+5=8 48").split()
 
 
 def ayni_sekil(a, b):
@@ -46,7 +50,7 @@ def oku(m, *a):
 
 def harf_olc(is_):
     model, tip, z, tekrar, ogren = is_
-    kismi, ogren = ogren < 0, abs(ogren)          # eksi: yalnızca birkaç harf öğretilir, ötekiler bozulmamalı
+    kismi, ogren = ogren < 0, abs(ogren)          # negative: only a few letters are taught, the others must not get worse
     mo = Model(model)
     r, m, d = np.random.default_rng(77), Motor(mo, Ogrenme(None, mo, model.replace('.bin', '-capa.npz'), False) if ogren else None), sekiller(tip)
     if ogren:
@@ -71,14 +75,15 @@ def harf_olc(is_):
             yalniz += ayni_sekil(oku(m, c, "otomatik", BILINMIYOR)[0], h)
             if l[0] != h:
                 hata[h + ">" + l[0]] += 1
-    return (f"HARF {tip:17} zorluk {z} {('kısmi ' if kismi else 'öğrenme ') + str(ogren) if ogren else '':9}: birebir %{100 * tam / top:.1f} | şekil %{100 * sekil / top:.1f} | "
-            f"ilk 6 %{100 * alti / top:.1f} | satırsız şekil %{100 * yalniz / top:.1f} | {1000 * t / top:.0f} ms\n      " + " ".join(f"{k}x{v}" for k, v in hata.most_common(18)))
+    return (f"LETTER {tip:17} difficulty {z} {('partial ' if kismi else 'learned ') + str(ogren) if ogren else '':9}: exact %{100 * tam / top:.1f} | shape %{100 * sekil / top:.1f} | "
+            f"top 6 %{100 * alti / top:.1f} | without line info shape %{100 * yalniz / top:.1f} | {1000 * t / top:.0f} ms\n      " + " ".join(f"{k}x{v}" for k, v in hata.most_common(18)))
 
 
 def kelime_olc(is_):
-    model, z, win = is_
-    r, w = np.random.default_rng(7), WindowsTani() if win else None
-    m = Motor(Model(model), None, w, Dil(disarida=KELIMELER))
+    model, z, win, dil = is_
+    KELIME = INGILIZCE if dil == "en" else KELIMELER
+    r, w = np.random.default_rng(7), WindowsTani(dil) if win else None
+    m = Motor(Model(model), None, w, Dil(dil, KELIME))
     t0 = time.time()
     while w and not w.hazir and time.time() - t0 < 20:
         time.sleep(.1)
@@ -86,7 +91,7 @@ def kelime_olc(is_):
     hata, t = [], 0.
     for tip in O.SINAV + ["elle"]:
         d = sekiller(tip)
-        for k in KELIMELER:
+        for k in KELIME:
             if any(h not in d for h in k):
                 continue
             o, x, c = .4 + r.random() * .5, 0., []
@@ -107,7 +112,7 @@ def kelime_olc(is_):
                 hata.append(k + ">" + l[0])
     if w:
         w.kapat()
-    return (f"KELİME zorluk {z} windows={'var' if win and w.p else 'yok'}: kelime %{100 * tam / top:.1f} | harf %{100 * dogru / harf:.1f} | ilk 6 %{100 * alti / top:.1f} | {1000 * t / top:.0f} ms\n      " + "  ".join(hata[:26]))
+    return (f"WORD {dil} difficulty {z} windows={'yes' if win and w.p else 'no'}: word %{100 * tam / top:.1f} | letter %{100 * dogru / harf:.1f} | top 6 %{100 * alti / top:.1f} | {1000 * t / top:.0f} ms\n      " + "  ".join(hata[:26]))
 
 
 def mesafe(a, b):
@@ -122,11 +127,15 @@ def mesafe(a, b):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     model, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 15
-    if len(sys.argv) > 3:         # yalnızca kısmi öğrenme denemesi
+    if sys.argv[3:] == ["kelime"]:
+        with mp.Pool(9) as p:
+            print("\n".join(p.map(kelime_olc, [(model, z, False, d) for z in (1, 2, 3) for d in ("tr", "en")], 1)))
+        sys.exit()
+    if len(sys.argv) > 3:         # only the partial learning test
         with mp.Pool(8) as p:
             print("\n".join(p.map(harf_olc, [(model, t, 1, n, o) for o in (0, -3, -1, 3) for t in O.SINAV], 1)))
         sys.exit()
     with mp.Pool(10) as p:
         a = p.map_async(harf_olc, [(model, t, z, n, 0) for z in (1, 2, 3) for t in O.SINAV + ["elle"]] + [(model, t, z, n, o) for z, o in ((1, 1), (1, 3), (1, 6), (2, 6), (1, -3)) for t in O.SINAV], 1)
-        b = p.map_async(kelime_olc, [(model, z, w) for z in (1, 2, 3) for w in (True, False)], 1)
+        b = p.map_async(kelime_olc, [(model, z, w, d) for z in (1, 2, 3) for w, d in ((True, "tr"), (False, "tr"), (False, "en"))], 1)
         print("\n".join(a.get() + b.get()))

@@ -1,4 +1,4 @@
-"""Ekranın üstünde duran saydam çizim katmanı. Windows'un kendi çizim kitaplığını (GDI+) kullanır; kurulum gerekmez."""
+"""Transparent drawing layer on top of the screen. Uses the Windows drawing library (GDI+); nothing to install."""
 import ctypes
 import math
 from ctypes import POINTER, Structure, byref, c_byte, c_float, c_int, c_long, c_size_t, c_uint, c_uint32, c_void_p, c_wchar_p
@@ -43,7 +43,7 @@ class PointF(Structure):
 
 _belirtec = c_size_t()
 if gp.GdiplusStartup(byref(_belirtec), byref(_Baslangic(1, None, 0, 0)), None):
-    raise OSError("Windows çizim kitaplığı (GDI+) başlatılamadı.")
+    raise OSError("The Windows drawing library (GDI+) could not be started.")
 
 
 def argb(renk, a=255):
@@ -51,10 +51,10 @@ def argb(renk, a=255):
 
 
 class Yol:
-    """GDI+ çizim yolu: eğriler, şekiller, yazılar."""
+    """GDI+ drawing path: curves, shapes, text."""
     def __init__(self):
         self.p = c_void_p()
-        gp.GdipCreatePath(1, byref(self.p))          # 1: iç içe bölgeler de dolu
+        gp.GdipCreatePath(1, byref(self.p))          # 1: nested areas are filled too
 
     def __del__(self):
         if self.p:
@@ -70,7 +70,7 @@ class Yol:
         return self
 
     def egri(self, n):
-        """Noktalardan yumuşak eğri."""
+        """Smooth curve through the points."""
         if len(n) == 1:
             n = [n[0], (n[0][0] + .1, n[0][1] + .1)]
         if len(n) == 2:
@@ -85,7 +85,7 @@ class Yol:
         return self
 
     def yazi(self, metin, tip, em):
-        """Taban çizgisi y=0 olacak biçimde yazı ekler."""
+        """Adds text so that its baseline is y=0."""
         aile, bicim, yuk, em_yuk = _aile(tip), c_void_p(), ctypes.c_uint16(), ctypes.c_uint16()
         gp.GdipGetCellAscent(aile, 0, byref(yuk))
         gp.GdipGetEmHeight(aile, 0, byref(em_yuk))
@@ -123,7 +123,7 @@ def tip_var(tip):
 
 
 def buyuk_harf_orani(tip):
-    """Büyük harf yüksekliğinin yazı boyuna oranı."""
+    """Ratio of capital height to font size."""
     if tip not in _oran:
         l = []
         for h in "EDNRU":
@@ -134,7 +134,7 @@ def buyuk_harf_orani(tip):
 
 
 class Resim:
-    """Bellekte saydam resim."""
+    """Transparent picture in memory."""
     def __init__(self, en, boy):
         self.en, self.boy = en, boy
         b = _Bilgi(40, en, -boy, 1, 32, 0, 0, 0, 0, 0, 0)
@@ -142,7 +142,7 @@ class Resim:
         self.dc = g32.CreateCompatibleDC(None)
         self.bmp = g32.CreateDIBSection(self.dc, byref(b), 0, byref(bit), None, 0)
         if not self.bmp:
-            raise OSError("Çizim alanı ayrılamadı.")
+            raise OSError("The drawing area could not be allocated.")
         self.eski = g32.SelectObject(self.dc, self.bmp)
         self.bit = bit
         self.g, self.im = c_void_p(), c_void_p()
@@ -156,6 +156,33 @@ class Resim:
             gp.GdipSetClipRectI(self.g, r[0], r[1], r[2] - r[0], r[3] - r[1], 0)
         else:
             gp.GdipResetClip(self.g)
+
+    def disla(self, maskeler):
+        """Closes the erased areas to drawing; pass the returned value to geri_yukle() to undo."""
+        d = c_uint()
+        gp.GdipSaveGraphics(self.g, byref(d))
+        for noktalar, yaricap in maskeler:
+            y = Yol()
+            if len(noktalar) == 1:
+                (x, z), r = noktalar[0], yaricap
+                y.elips(x - r, z - r, 2 * r, 2 * r)
+            else:
+                y.cizgiler(noktalar)
+                k = c_void_p()
+                gp.GdipCreatePen1(argb("#000000"), c_float(2 * yaricap), 2, byref(k))
+                gp.GdipSetPenLineCap197819(k, 2, 2, 2)
+                gp.GdipSetPenLineJoin(k, 2)
+                gp.GdipWidenPath(y.p, k, None, c_float(.25))
+                gp.GdipDeletePen(k)
+            gp.GdipSetClipPath(self.g, y.p, 4)
+        return d
+
+    def geri_yukle(self, d):
+        gp.GdipRestoreGraphics(self.g, d)
+
+    def baytlar(self):
+        self.bitir()
+        return ctypes.string_at(self.bit, self.en * self.boy * 4)
 
     def temizle(self, renk=None):
         gp.GdipGraphicsClear(self.g, argb(renk) if renk else c_uint32(0))
@@ -185,7 +212,7 @@ class Resim:
         g32.GdiFlush()
 
     def png(self, dosya, zemin=None):
-        """PNG olarak kaydeder; saydam yerlere isteğe bağlı zemin rengi konur."""
+        """Saves as PNG; transparent areas can get a background colour."""
         self.bitir()
         h = Resim(self.en, self.boy)
         if zemin:
@@ -195,7 +222,7 @@ class Resim:
         s = gp.GdipSaveImageToFile(h.im, c_wchar_p(dosya), byref(kimlik), None)
         h.sil()
         if s:
-            raise OSError("Resim kaydedilemedi: " + dosya)
+            raise OSError("The picture could not be saved: " + dosya)
 
     def sil(self):
         gp.GdipDeleteGraphics(self.g)
@@ -211,7 +238,7 @@ def ekran_goruntusu(en, boy):
     g32.BitBlt(r.dc, 0, 0, en, boy, dc, 0, 0, 0xCC0020 | 0x40000000)
     u32.ReleaseDC(None, dc)
     g32.GdiFlush()
-    # Ekran kopyasında saydamlık baytı boş gelir; hepsi dolu yapılır.
+    # The alpha byte is empty in a screen copy; make all of it opaque.
     dizi = (ctypes.c_ubyte * (en * boy * 4)).from_address(r.bit.value)
     memoryview(dizi).cast("B")[3::4] = b"\xff" * (en * boy)
     return r
@@ -225,12 +252,12 @@ u32.SetWindowLongPtrW.argtypes, u32.SetWindowLongPtrW.restype = [c_void_p, c_int
 
 
 def ustunde_tut(ust, alt):
-    """ust penceresi Windows'ta alt'a bağlanır: alt tıklanıp öne gelse bile ust hep onun üstünde kalır."""
+    """Binds window ust to alt in Windows: even if alt is clicked and raised, ust always stays above it."""
     u32.SetWindowLongPtrW(pencere_no(ust), -8, pencere_no(alt))
 
 
 def odak_alma(pencere):
-    """Pencere tıklanınca öne geçip klavye odağını çalmaz."""
+    """The window does not come forward or steal keyboard focus when clicked."""
     h = pencere_no(pencere)
     u32.SetWindowLongW(h, -20, u32.GetWindowLongW(h, -20) | 0x8000000)
 
@@ -243,12 +270,12 @@ u32.GetMouseMovePointsEx.argtypes = [c_uint, POINTER(_FareNoktasi), POINTER(_Far
 
 
 def fare_gecmisi(x, y, zaman, onceki):
-    """Program meşgulken Windows'un birleştirdiği fare hareketleri: onceki ile zaman arasındaki ekran noktaları."""
+    """Mouse movements that Windows merged while the program was busy: screen points between onceki and zaman."""
     d = (_FareNoktasi * 64)()
-    # Arama yalnızca konuma göre yapılır (zaman 0): düğme olayının zamanı hareketinkiyle birebir tutmayabilir.
+    # The search uses the position only (time 0): the time of a button event may not match that of the movement exactly.
     n = u32.GetMouseMovePointsEx(ctypes.sizeof(_FareNoktasi), byref(_FareNoktasi(x & 0xFFFF, y & 0xFFFF, 0, 0)), d, 64, 1)
     s = []
-    for p in d[:max(n, 0)]:               # en yeniden eskiye
+    for p in d[:max(n, 0)]:               # newest to oldest
         if p.zaman <= onceki:
             break
         q = (p.x - 65536 if p.x > 32767 else p.x, p.y - 65536 if p.y > 32767 else p.y)
@@ -258,12 +285,12 @@ def fare_gecmisi(x, y, zaman, onceki):
 
 
 def katmanli_yap(hwnd):
-    """Pencereyi saydam, tıklamayı alta geçiren ve odak almayan yapar."""
+    """Makes the window transparent, click-through and never focused."""
     u32.SetWindowLongW(hwnd, -20, u32.GetWindowLongW(hwnd, -20) | 0x80000 | 0x20 | 0x80 | 0x8000000)
 
 
 def ekrana_ver(hwnd, resim, r=None):
-    """Resmi (ya da yalnızca değişen r bölümünü) pencerede gösterir."""
+    """Shows the picture (or only the changed part r) in the window."""
     resim.bitir()
     boyut, sifir, kar = w.SIZE(resim.en, resim.boy), w.POINT(0, 0), _Karisim(0, 0, 255, 1)
     d = w.RECT(*r) if r else None
@@ -272,7 +299,7 @@ def ekrana_ver(hwnd, resim, r=None):
 
 
 def uzaklik(p, a, b):
-    """p noktasının a-b parçasına uzaklığı."""
+    """Distance from point p to segment a-b."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     u = dx * dx + dy * dy
     t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / u)) if u else 0

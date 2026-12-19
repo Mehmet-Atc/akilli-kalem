@@ -1,6 +1,6 @@
-"""Harf modelini eğitir.  Kullanım: python egitim/egit.py <çıktı.bin> <saniye> [sakla]
+"""Trains the letter model.  Usage: python egitim/egit.py <output.bin> <seconds> [sakla]
 
-"sakla": sınav yazı tipleri eğitime katılmaz; doğruluk onlarla dürüstçe ölçülür.
+"sakla" (hold out): the exam fonts are left out of training, so accuracy can be measured honestly with them.
 """
 import multiprocessing as mp
 import os
@@ -20,7 +20,7 @@ GIZLI, PARTI = 320, 1024
 
 def uygun(h, kaynak, c, u):
     en = max(k[:, 0].max() for k in c) - min(k[:, 0].min() for k in c)
-    if u == "Iıl1":      # bayraklı 1 ve kıvrık l ayrı sınıfta
+    if u == "Iıl1":      # a 1 with a flag and a curly l are separate classes
         return h != "1" and not (h == "l" and (kaynak == "el" or en > 10)) and en < 45
     if u == "l":
         return en >= 10
@@ -51,12 +51,12 @@ def sinif_listeleri(orn):
         el.append(np.array([i for i in uy if orn[i][1] == "el"], int))
         yt.append(np.array([i for i in uy if orn[i][1] != "el"], int))
         if not uy:
-            raise SystemExit("Örneksiz sınıf: " + u)
+            raise SystemExit("Class without samples: " + u)
     return P, S, tip, el, yt
 
 
 def boz(P, S, tip, r):
-    """Toplu bozma. P (B,M,2), S (B,M) çizgi numarası, -1 boş."""
+    """Batch distortion. P (B,M,2), S (B,M) stroke number, -1 for empty."""
     B, M = S.shape
     var = S >= 0
     z = (.5 + r.random((B, 1)) * 2.8).astype(np.float32)
@@ -72,13 +72,13 @@ def boz(P, S, tip, r):
     uz = np.zeros((B, NS), np.float32)
     np.add.at(uz, (np.arange(B)[:, None].repeat(M, 1)[var], cs[var]), 3.0)
     az = np.minimum(1, .4 + uz / 60) * kay
-    # Nokta gibi çok kısa çizgilerin yönü rastgele olur.
+    # Very short strokes such as dots get a random direction.
     kisa = al(uz) < 10
     u = np.arange(M, dtype=np.float32)[None] * 3
     f = .02 + r.random((B, 1)) * .05
     dalga = 2.1 * z * r.random((B, 1))
     f4 = np.where(tip[:, None], 0, al((r.random((B, NS)) * 6).astype(np.float32)))
-    # Kişiden kişiye değişen oranlar: harfin orta bölümü yukarı-aşağı ve sağa-sola kayar.
+    # Proportions that differ between people: the middle of the letter shifts up/down and left/right.
     ust, alt = np.where(var, y, 1e9).min(1)[:, None], np.where(var, y, -1e9).max(1)[:, None]
     en = np.maximum(np.where(var, np.abs(x), 0).max(1), 4)[:, None]
     yn, xn = (y - ust) / np.maximum(alt - ust, 4), x / en
@@ -93,7 +93,7 @@ def boz(P, S, tip, r):
     y = 100 + (y - 100) * np.maximum(.5, 1 + g(B, 1) * .05 * z)
     d = g(B, 1) * .04 * z
     x, y = x * np.cos(d) - y * np.sin(d), x * np.sin(d) + y * np.cos(d)
-    # Motorun yaptığı yumuşatma
+    # The smoothing that the engine applies
     ic = np.zeros((B, M), bool)
     ic[:, 1:-1] = var[:, 1:-1] & (S[:, :-2] == S[:, 1:-1]) & (S[:, 2:] == S[:, 1:-1])
     for _ in range(2):
@@ -105,7 +105,7 @@ def boz(P, S, tip, r):
 
 
 def ozellik(P, S):
-    """kalem.model.ozellik ile aynı hesap, toplu hâli."""
+    """Same calculation as kalem.model.ozellik, for a whole batch."""
     B, M = S.shape
     var = S >= 0
     x, y = P[..., 0], P[..., 1]
@@ -151,7 +151,7 @@ def uretici(orn, tohum, kuyruk):
                 l = el[s] if len(yt[s]) == 0 or (len(el[s]) and r.random() < .5) else yt[s]
                 no[i] = l[r.integers(len(l))]
         A, SA = boz(P[no], S[no], tip[no], r), S[no].copy()
-        # "Harf değil": iki komşu harf birlikte ya da harf + komşunun bir parçası
+        # "Not a letter": two neighbouring letters together, or a letter + part of its neighbour
         j = np.nonzero(y == COP)[0]
         n2 = r.integers(0, len(orn), len(j))
         B, SB = boz(P[n2], S[n2], tip[n2], r), S[n2].copy()
@@ -177,7 +177,7 @@ def main():
         print(f"{t}:{len(l)}", end=" ")
         orn += l
     C, r = len(UYELER) + 1, np.random.default_rng(1)
-    print(f"\n{len(orn)} örnek, {C} sınıf", flush=True)
+    print(f"\n{len(orn)} samples, {C} classes", flush=True)
     kuyruk = mp.Queue(40)
     isci = [mp.Process(target=uretici, args=(orn, 100 + i, kuyruk), daemon=True) for i in range(max(2, mp.cpu_count() - 6))]
     for p in isci:
@@ -209,14 +209,14 @@ def main():
             d = m1[i] / (1 - .9 ** adim) / (np.sqrt(m2[i] / (1 - .999 ** adim)) + 1e-7)
             W[i] -= (hiz * (d + (.004 * W[i] if i % 2 == 0 else 0))).astype("f4")
         if gecen > rapor:
-            print(f"{gecen:.0f} sn, adım {adim}, kayıp {kayip / say:.3f}, eğitim doğruluğu %{100 * dogru / say:.1f}", flush=True)
+            print(f"{gecen:.0f} s, step {adim}, loss {kayip / say:.3f}, training accuracy %{100 * dogru / say:.1f}", flush=True)
             kayip, dogru, say, rapor = 0., 0, 0, rapor + sure / 8
     os.makedirs(os.path.dirname(os.path.abspath(cikti)), exist_ok=True)
     with open(cikti, "wb") as f:
         f.write(struct.pack("<3i", OZ, GIZLI, C))
-        for w in (W[0].T, W[1], W[2].T, W[3]):      # her satır bir nöronun ağırlıkları
+        for w in (W[0].T, W[1], W[2].T, W[3]):      # each row holds the weights of one neuron
             f.write(np.ascontiguousarray(w, "<f4").tobytes())
-    # Çapa: kişisel öğrenme sırasında genel bilginin unutulmaması için her sınıftan birkaç örnek.
+    # Anchor: a few samples of every class, so that personal learning does not forget the general knowledge.
     var = np.zeros(C, int)
     secim = []
     while (var < 14).any() and len(secim) < 40 * PARTI:
@@ -228,7 +228,7 @@ def main():
     np.savez_compressed(cikti.replace(".bin", "-capa.npz"), x=np.array([a for a, _ in secim], "f2"), y=np.array([b for _, b in secim], "i2"))
     for p in isci:
         p.terminate()
-    print("Model yazıldı:", cikti)
+    print("Model written:", cikti)
 
 
 if __name__ == "__main__":

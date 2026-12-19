@@ -1,18 +1,18 @@
-"""Harf modeli: çizimi sayılara çevirir, küçük bir sinir ağıyla sınıflandırır. Çizgi sırası ve yönü önemsizdir."""
+"""Letter model: turns a drawing into numbers and classifies it with a small neural network. Stroke order and direction do not matter."""
 import array
 import math
 import os
 import struct
 
 try:
-    import numpy            # varsa hesap hızlanır, yoksa saf Python ile sürer
+    import numpy            # speeds up the maths if present, otherwise pure Python is used
 except ImportError:
     numpy = None
 
-# Aynı biçimde yazılan karakterler tek sınıftır; hangisi olduğuna boy ve komşular karar verir.
+# Characters written with the same shape share a class; size and neighbours decide which one it is.
 UYELER = ("cC oO0 öÖ sS üÜ uU vV wW xX× zZ çÇ şŞ pP Iıl1 İi A B D E F G Ğ H J K L M N Q R T Y "
           "a b d e f g ğ h j k l m n q r t y 1 2 3 4 5 6 7 8 9 + - = ÷ % ( ) / ? ! : . , '").split(" ")
-COP = len(UYELER)                  # "harf değil" sınıfı
+COP = len(UYELER)                  # the "not a letter" class
 IZGARA, YON = 8, 4
 OZ = IZGARA * IZGARA * YON + 2
 SINIF = {}
@@ -21,9 +21,9 @@ for _i, _u in enumerate(UYELER):
         SINIF.setdefault(_h, []).append(_i)
 
 
-# ---- Çizgi hesapları ----
+# ---- Stroke geometry ----
 def sinir(cizgiler):
-    """(sol, üst, sağ, alt)"""
+    """(left, top, right, bottom)"""
     x = [p[0] for c in cizgiler for p in c]
     y = [p[1] for c in cizgiler for p in c]
     return min(x), min(y), max(x), max(y)
@@ -54,7 +54,7 @@ def yumusat(c, tur=2):
 
 
 def ozellik(cizgiler):
-    """Kareye yerleştirilen çizimin her bölgesinde hangi yönde ne kadar çizgi var? (eğitimdeki hesapla aynı)"""
+    """How much line, in which direction, is in each region of the drawing scaled to a square? (same as in training)"""
     f = [0.0] * (OZ - 2)
     x0, y0, x1, y1 = sinir(cizgiler)
     w, h = x1 - x0, y1 - y0
@@ -89,7 +89,7 @@ def ozellik(cizgiler):
                         f[o + z0] += a * (1 - tz)
                         f[o + z1] += a * tz
             px, py = qx, qy
-    norm = 4 / math.sqrt(max(sum(f), 1e-9))      # karekökten sonraki uzunluk
+    norm = 4 / math.sqrt(max(sum(f), 1e-9))      # length after the square root
     return [math.sqrt(v) * norm for v in f] + [w / b, h / b]
 
 
@@ -98,7 +98,7 @@ class Model:
         with open(dosya, "rb") as f:
             oz, g, c = struct.unpack("<3i", f.read(12))
             if (oz, c) != (OZ, COP + 1):
-                raise ValueError("Harf modeli bu sürümle uyumlu değil: " + os.path.basename(dosya))
+                raise ValueError("The letter model does not fit this version: " + os.path.basename(dosya))
             a = array.array("f", f.read())
         i = oz * g
         self.toplu = None
@@ -114,7 +114,7 @@ class Model:
         self.b2 = d[i + c * g:]
 
     def puanla(self, xs):
-        """Her örnek için her sınıfın olasılığının logaritması."""
+        """Log probability of every class for every sample."""
         if not self.toplu:
             return [self._tek(x) for x in xs]
         w1, b1, w2, b2 = self.toplu

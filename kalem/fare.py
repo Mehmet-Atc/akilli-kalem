@@ -1,5 +1,5 @@
-"""Çizim için fareyi doğrudan Windows iletilerinden okur.
-Tk, hızlı bas-bırakları kaçırabildiği ve ara hareketleri birleştirdiği için çizimde ona güvenilmez."""
+"""Reads the mouse for drawing directly from Windows messages.
+Tk can miss fast press/release pairs and merges movements, so it is not trusted for drawing."""
 import ctypes
 from collections import deque
 from ctypes import wintypes as w
@@ -13,7 +13,7 @@ u32.SetCapture.argtypes = [ctypes.c_void_p]
 u32.ScreenToClient.argtypes = u32.ClientToScreen.argtypes = [ctypes.c_void_p, ctypes.POINTER(w.POINT)]
 u32.GetMessageTime.restype = ctypes.c_uint32
 BAS, SURUKLE, BIRAK, SAG, TEKER = "bas", "surukle", "birak", "sag", "teker"
-_canli = {}             # pencere yaşadıkça işlev bellekte kalmalı
+_canli = {}             # the callback must stay in memory while the window lives
 
 
 def _is(v):
@@ -21,8 +21,8 @@ def _is(v):
 
 
 class Fare:
-    """Bir pencerenin çizim olaylarını sırayla biriktirir: (tür, x, y, shift ya da tekerlek yönü).
-    İleti işlevi içinde Tk çağrılamaz (kilitlenir); olaylar kuyruğa konur, bosalt() ile Tk tarafında işlenir."""
+    """Collects the drawing events of one window in order: (kind, x, y, shift or wheel direction).
+    Tk must not be called inside the message callback (deadlock); events are queued and handled on the Tk side by bosalt()."""
     def __init__(self, pencere, isle):
         self.olaylar, self.isle, self.basili, self.an, self.isleniyor = deque(), isle, False, 0, False
         self.h = pencere.winfo_id()
@@ -42,7 +42,7 @@ class Fare:
             self.isleniyor = False
 
     def _ara(self, x, y, an, shift):
-        """Windows'un birleştirdiği ara hareketleri ekler."""
+        """Adds the in-between movements that Windows merged."""
         p = w.POINT(x, y)
         u32.ClientToScreen(self.h, ctypes.byref(p))
         for a, b in fare_gecmisi(p.x, p.y, an, self.an):
@@ -51,12 +51,12 @@ class Fare:
 
     def _ileti(self, h, m, a, b):
         x, y, an, shift = _is(b), _is(b >> 16), u32.GetMessageTime(), bool(a & 4)
-        if m in (0x201, 0x203):                       # basma (çift tıklama da ayrı bir basmadır)
+        if m in (0x201, 0x203):                       # press (a double click is also a separate press)
             u32.SetCapture(h)
             self.basili, self.an = True, an
             self.olaylar.append((BAS, x, y, shift))
             return 0
-        if m == 0x200 and self.basili:                # sürükleme; Tk de görsün ki hemen işlensin
+        if m == 0x200 and self.basili:                # drag; Tk sees it too, so that it is handled at once
             self._ara(x, y, an, shift)
             self.olaylar.append((SURUKLE, x, y, shift))
         elif m == 0x202 and self.basili:
@@ -64,7 +64,7 @@ class Fare:
             self._birak(x, y, shift)
             u32.ReleaseCapture()
             return 0
-        elif m == 0x215 and self.basili and b != h:   # fare başka pencereye geçti: çizgi yarım kalmasın
+        elif m == 0x215 and self.basili and b != h:   # the mouse was taken by another window: do not leave the stroke unfinished
             p = w.POINT()
             u32.GetCursorPos(ctypes.byref(p))
             u32.ScreenToClient(h, ctypes.byref(p))
@@ -78,7 +78,7 @@ class Fare:
             self.olaylar.append((TEKER, p.x, p.y, _is(a >> 16)))
             return 0
         s = u32.CallWindowProcW(self._eski, h, m, a, b)
-        if m == 0x82:                                 # pencere yok edildi
+        if m == 0x82:                                 # the window was destroyed
             _canli.pop(h, None)
         return s
 

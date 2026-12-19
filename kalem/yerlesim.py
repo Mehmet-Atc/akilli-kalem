@@ -1,21 +1,21 @@
-"""Yeni çizimin nereye ait olduğuna karar verir: var olan yazının devamı mı, aynı satırda yeni kelime mi, yepyeni yazı mı?"""
+"""Decides where a new drawing belongs: continuation of existing text, a new word on the same line, or brand new text?"""
 from .model import sinir
 from .motor import BILINMIYOR, OTOMATIK, Olcu
 from .ogeler import YaziOge
 
 
 def boy_uydur(boy, son_boy):
-    """Yazılar hep aynı boyda dursun: önceki boya yakınsa aynısı kullanılır."""
+    """Keep text the same size: if close to the previous size, use exactly that."""
     boy = min(400, max(16, boy))
     return son_boy if son_boy and .7 < boy / son_boy < 1.42 else boy
 
 
 def yerlestir(motor, c, yazilar, renk, tip, tur=OTOMATIK, son_boy=None):
-    """(yeni yazı, yerini aldığı eski yazı ya da None) döndürür. Okunamazsa (None, None)."""
+    """Returns (new text, the old text it replaces or None). (None, None) if it cannot be read."""
     x0, y0, x1, y1 = sinir(c)
     orta, yuk = (y0 + y1) / 2, y1 - y0
     satir = []
-    for y in yazilar:                   # aynı satırda sayılmak için çizimin ortası satır kutusunda olmalı
+    for y in yazilar:                   # to count as the same line, the middle of the drawing must be inside the line box
         k = y.kutu()
         if k[1] < orta < k[3] + .1 * y.boy and yuk < 2 * y.boy and x1 > k[0] - 4 * y.boy and x0 < k[2] + 6 * y.boy:
             satir.append((y, k))
@@ -23,17 +23,18 @@ def yerlestir(motor, c, yazilar, renk, tip, tur=OTOMATIK, son_boy=None):
     sol = max((s for s in satir if x0 > (s[1][0] + s[1][2]) / 2), key=lambda s: s[1][2], default=None)
     birles = ic or (sol if sol and x0 - sol[1][2] < .48 * sol[0].boy else None)
 
-    if birles and birles[0].renk == renk and birles[0].tip == tip and birles[0].murekkep:
+    # Partly erased text is not read again; otherwise the erased letters would come back.
+    if birles and not birles[0].silinen and birles[0].renk == renk and birles[0].tip == tip and birles[0].murekkep:
         e, kutu = birles
         k, m = e.mboy / e.boy, sinir(e.murekkep)
-        # Yeni çizgiler eski çizimin yanına taşınır; hepsi birlikte okunur, böylece komşu harfler yardımcı olur.
+        # The new strokes are moved next to the old drawing and everything is read together, so neighbouring letters help.
         ek = []
         for s in c:
             mx = sum(p[0] for p in s) / len(s)
             hedef = m[0] + (mx - kutu[0]) * (m[2] - m[0]) / (kutu[2] - kutu[0]) if ic else m[2] + (mx - kutu[2]) * k
             ek.append([(hedef + (p[0] - mx) * k, e.mtaban + (p[1] - e.taban) * k) for p in s])
         hepsi, olcu = e.murekkep + ek, Olcu(e.mboy, e.mtaban)
-        if e.duzeltildi and not ic:     # kullanıcının düzelttiği bölüm bir daha değiştirilmez, yalnızca ek okunur
+        if e.duzeltildi and not ic:     # the part corrected by the user is never changed again, only the addition is read
             l = motor.tani(ek, tur, olcu)
             if not l:
                 return None, None
@@ -41,7 +42,7 @@ def yerlestir(motor, c, yazilar, renk, tip, tur=OTOMATIK, son_boy=None):
             y.okunan = y.metin
             return y, e
         l = motor.tani(hepsi, tur, olcu)
-        if len(e.metin) == 1:           # ilk harfin boyu yanlış tahmin edilmiş olabilir: ölçüsüz okuma da denenir
+        if len(e.metin) == 1:           # the size of the first letter may have been guessed wrong: also try reading without measurements
             l2 = motor.tani(hepsi, tur, BILINMIYOR)
             if l2 and (not l or l2[0].puan >= l[0].puan):
                 l = l2
@@ -64,6 +65,6 @@ def yerlestir(motor, c, yazilar, renk, tip, tur=OTOMATIK, son_boy=None):
         y.boy = komsu[0].boy
         if abs(a.taban - komsu[0].taban) < .45 * y.boy:
             y.taban = komsu[0].taban
-        if sol:                         # solundaki kelimeye binmesin
+        if sol and not sol[0].silinen:                         # do not overlap the word on the left
             y.x = max(y.x, sol[1][2] + .35 * y.boy)
     return y, None

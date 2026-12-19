@@ -1,22 +1,22 @@
-"""Tanıma motoru: çizgileri harflere böler, kendi modelimizle puanlar, boy ve taban çizgisini hesaba katar,
-kelimelerde Windows'un Türkçe tanıyıcısından ikinci görüş alır."""
+"""Recognition engine: splits strokes into letters, scores them with our own model, takes size and baseline into account
+and, for words, asks the Windows handwriting recognizer for a second opinion."""
 import math
 from collections import namedtuple
 
-from .dil import Dil, kucult
+from .dil import KULLANILMAYAN, Dil
 from .model import COP, SINIF, UYELER, esit_aralik, ozellik, sinir, yumusat
 
 OTOMATIK, HARF, RAKAM = "otomatik", "harf", "rakam"
-EN_COK_PARCA = 6        # bir harf en çok kaç çizgiden oluşabilir
-EN_AZ = -9.0            # olanaksız sınıfın puanı
-GUVEN = 0.6             # modelin puanının ağırlığı; küçüldükçe boy ve dil bilgisi daha çok söz sahibi olur
+EN_COK_PARCA = 6        # largest number of strokes in one letter
+EN_AZ = -9.0            # score of an impossible class
+GUVEN = 0.6             # weight of the model's score; smaller values give size and language more say
 
-Olcu = namedtuple("Olcu", "boy taban")          # büyük harf boyu, taban çizgisi (bilinmiyorsa None)
+Olcu = namedtuple("Olcu", "boy taban")          # capital height, baseline (None if unknown)
 Aday = namedtuple("Aday", "metin puan boy taban")
 Parca = namedtuple("Parca", "bas son r p")
 BILINMIYOR = Olcu(None, None)
 
-# Büyük harf boyu 1 iken karakterin üstü ve altı (taban 0, yukarısı eksi).
+# Top and bottom of each character when the capital height is 1 (baseline 0, up is negative).
 OLCULER = {}
 for _hs, _o in {"acemnorsuvwxzı": (-.60, 0), "pqyg": (-.60, .35), "ğ": (-.86, .35), "j": (-.80, .35), "iöü": (-.82, 0), "çş": (-.60, .24),
                 "İÖÜĞ": (-1.25, 0), "ÇŞ": (-1, .24), "t": (-.88, 0), "+÷": (-.64, -.18), "×": (-.58, -.18), "=": (-.52, -.28), "-": (-.41, -.39),
@@ -34,7 +34,7 @@ def hazirla(c, adim=2.0):
 
 
 def ic_bosluk(r):
-    """Parçadaki çizgiler arasında yatayda kalan en büyük boşluk."""
+    """Largest horizontal gap between the strokes of a piece."""
     r = sorted(r)
     sag, en = r[0][2], 0
     for x in r:
@@ -48,7 +48,7 @@ def uzaklik(a, b):
 
 
 def ayirma_cezasi(c, rs, genel):
-    """i. çizgiden önce bölmenin bedeli: birbirine değen ya da üst üste duran çizgiler büyük olasılıkla aynı harftir."""
+    """Cost of splitting before stroke i: strokes that touch or overlap most likely belong to the same letter."""
     n, ceza = len(c), [0.0] * len(c)
     az = [k[::max(1, len(k) // 24)] + [k[-1]] for k in c]
     for j in range(n):
@@ -66,12 +66,12 @@ def ayirma_cezasi(c, rs, genel):
 
 
 def duzen(rs, metin, olcu):
-    """Metindeki harflerin boyları çizime ne kadar uyuyor? (ceza, boy, taban)"""
+    """How well do the letter sizes of the text fit the drawing? (penalty, size, baseline)"""
     ust, alt = min(r[1] for r in rs), max(r[3] for r in rs)
     s0, g = (olcu.boy, 1.2) if olcu.boy else (max(alt - ust, 4), .02)
     w = 1.0 if olcu.taban is not None else 0.0
     wx, wy, wxx, wxy = 0.0, w * (olcu.taban or 0), g, g * s0
-    for h, r in zip(metin, rs):          # en küçük kareler: gözlenen = taban + boy * beklenen
+    for h, r in zip(metin, rs):          # least squares: observed = baseline + size * expected
         u, a = olcu_of(h)
         w += 2
         wx += u + a
@@ -95,13 +95,13 @@ def duzen(rs, metin, olcu):
 
 
 def dilsel(m, olcu, dil=None):
-    """Türkçe yazıma uymayan dizilişlere ceza, uyanlara ödül."""
+    """Penalty for sequences that do not fit the spelling of the language, reward for those that do."""
     p = 0.0
-    govde = m.rstrip(".,:!?")
+    govde = m.rstrip(".,:!?").replace("'", "")
     if dil and len(govde) > 1 and govde.isalpha():
         p += dil.puan(govde)
     for i, h in enumerate(m):
-        if h in "qwxQWX":
+        if h in (dil.seyrek if dil else "qwxQWX"):
             p -= 1
         elif h in "'/:()!":
             p -= .7
@@ -121,29 +121,31 @@ def dilsel(m, olcu, dil=None):
                 p -= 2
     if len(m) == 1:
         if not olcu.boy and m.isupper():
-            p += .3                      # satır bilgisi yokken ilk harf çoğunlukla büyüktür
+            p += .3                      # without line information the first letter is usually a capital
         p -= {"0": .6, "×": .6, "l": .5, "1": .3}.get(m, 0)
     elif m[0] == "I" and m[1].islower():
         p -= .6
     return p
 
 
-def yazilislar(sinif, rs, olcu, dil=None):
-    """Aynı biçimli karakterlerin (o/O/0, s/S, I/l/ı/1 ...) boya en uyan seçimleri."""
+def yazilislar(sinif, rs, olcu, dil=None, uyeler=UYELER):
+    """Best-fitting choices by size for characters with the same shape (o/O/0, s/S, I/l/ı/1 ...)."""
     cikti, n = set(), len(sinif)
+    if any(not uyeler[s] for s in sinif):
+        return cikti
     for tercih in (str.islower, str.isupper, lambda h: h.isdigit() or h == "×"):
-        m = [next(filter(tercih, UYELER[s]), UYELER[s][0]) for s in sinif]
+        m = [next(filter(tercih, uyeler[s]), uyeler[s][0]) for s in sinif]
         cikti.add("".join(m))
         for _ in range(2):
             for i, s in enumerate(sinif):
-                if len(UYELER[s]) > 1:
+                if len(uyeler[s]) > 1:
                     def puan(h):
                         t = "".join(m[:i] + [h] + m[i + 1:])
                         return duzen(rs, t, olcu)[0] + dilsel(t, olcu, dil)
-                    m[i] = max(UYELER[s], key=puan)
+                    m[i] = max(uyeler[s], key=puan)
         cikti.add("".join(m))
     if n == 1:
-        cikti.update(UYELER[sinif[0]])
+        cikti.update(uyeler[sinif[0]])
     return cikti
 
 
@@ -156,7 +158,13 @@ def izinli(s, tur):
 
 class Motor:
     def __init__(self, model, ogrenme=None, windows=None, dil=None):
-        self.model, self.ogrenme, self.windows, self.dil = model, ogrenme, windows, dil or Dil()
+        self.model, self.ogrenme, self.windows = model, ogrenme, windows
+        self.dil_sec(dil or Dil())
+
+    def dil_sec(self, dil):
+        """Changes the writing language; letters missing in that language are no longer candidates."""
+        self.dil = dil
+        self.uyeler = ["".join(h for h in u if h not in KULLANILMAYAN[dil.ad]) for u in UYELER]
 
     def _puanla(self, gruplar):
         oz = [ozellik(c) for c in gruplar]
@@ -164,7 +172,7 @@ class Motor:
         return self.ogrenme.uygula(oz, p) if self.ogrenme else p
 
     def tani(self, ham, tur=OTOMATIK, olcu=BILINMIYOR):
-        """Çizgi listesini okur, en olası okumadan başlayarak Aday listesi döndürür."""
+        """Reads a list of strokes and returns a list of Aday (candidates), most likely first."""
         c = [hazirla(k) for k in ham if k]
         if not c:
             return []
@@ -195,7 +203,7 @@ class Motor:
         return l
 
     def _parcala(self, c, tur, genel):
-        """Yan yana duran her 1-6 çizgilik grubu harf olarak puanlar."""
+        """Scores every group of 1-6 neighbouring strokes as a letter."""
         rs, n, par, aday = [sinir([k]) for k in c], len(c), {}, []
         ayir = ayirma_cezasi(c, rs, genel)
         for i in range(n):
@@ -205,7 +213,7 @@ class Motor:
                 r = (min(q[0] for q in rs[i:i + u]), min(q[1] for q in rs[i:i + u]), max(q[2] for q in rs[i:i + u]), max(q[3] for q in rs[i:i + u]))
                 bosluk = ic_bosluk(rs[i:i + u]) / genel
                 if bosluk > .45 or (u > 1 and r[2] - r[0] > 2.6 * genel):
-                    break               # bu kadar geniş tek harf olmaz
+                    break               # a single letter is never this wide
                 aday.append((i, u, r, 3 + 20 * (bosluk - .10) if bosluk > .10 else 0))
         puanlar = self._puanla([c[i:i + u] for i, u, _, _ in aday])
         for (i, u, r, ceza), p in zip(aday, puanlar):
@@ -213,13 +221,13 @@ class Motor:
                 p = [EN_AZ] * (COP + 1)
                 p[SINIF["."][0]] = -.1
             else:
-                p = [max(EN_AZ, v * GUVEN) if izinli(k, tur) else EN_AZ for k, v in enumerate(p)]
-            ceza += ayir[i] / u             # çizgi sayısıyla çarpılacağı için bölünür
+                p = [max(EN_AZ, v * GUVEN) if izinli(k, tur) and (k == COP or self.uyeler[k]) else EN_AZ for k, v in enumerate(p)]
+            ceza += ayir[i] / u             # divided because it will be multiplied by the number of strokes
             par[i, u] = Parca(i, i + u, r, [v - ceza for v in p])
         return par
 
     def _kelime(self, c, tur, olcu):
-        c = sorted(c, key=lambda k: sum(sinir([k])[::2]))      # yatay merkeze göre
+        c = sorted(c, key=lambda k: sum(sinir([k])[::2]))      # by horizontal centre
         n, tum = len(c), sinir(c)
         par = self._parcala(c, tur, max(olcu.boy or 0, tum[3] - tum[1], 6))
         okumalar = {}
@@ -230,7 +238,7 @@ class Motor:
             if metin not in okumalar or okumalar[metin].puan < puan:
                 okumalar[metin] = Aday(metin, puan, boy, taban)
 
-        # 1) Kendi okumamız: en iyi bölünmeler aranır. Puan çizgi sayısıyla ağırlıklanır ki uzun ve kısa bölünme dengeli olsun.
+        # 1) Our own reading: search for the best splits. Scores are weighted by stroke count so that long and short splits stay balanced.
         demet = [[] for _ in range(n + 1)]
         demet[0] = [(0.0, (), ())]
         for i in range(n):
@@ -244,22 +252,22 @@ class Motor:
                         demet[i + u].append((d[0] + p.p[s] * u, d[1] + (p,), d[2] + (s,)))
         kendi = sorted(demet[n], key=lambda d: -d[0])[:24 if n <= 4 else 20]
         for puan, ps, ss in kendi:
-            for m in yazilislar(ss, [p.r for p in ps], olcu, self.dil):
+            for m in yazilislar(ss, [p.r for p in ps], olcu, self.dil, self.uyeler):
                 ekle(ps, puan, m)
         tek = kendi and len(kendi[0][1]) == 1 and kendi[0][0] / n > -1.5
 
-        # 2) Windows'un okuması: dil bilgisi güçlü olduğu için kelimede ek puan alır.
+        # 2) The Windows reading: gets a bonus for words because its language knowledge is strong.
         if self.windows and tur != RAKAM and not tek:
             for sira, m in enumerate(self.windows.sor(c)):
-                if " " in m or not m or any(h not in SINIF for h in m):
+                if " " in m or not m or any(h not in SINIF or h in KULLANILMAYAN[self.dil.ad] for h in m):
                     continue
                 d = self._hizala(par, n, m)
                 if d:
                     ekle(d[1], d[0], m, 4.5 - .5 * sira)
-                    for y in yazilislar(d[2], [p.r for p in d[1]], olcu, self.dil):
-                        if kucult(y) == kucult(m):
+                    for y in yazilislar(d[2], [p.r for p in d[1]], olcu, self.dil, self.uyeler):
+                        if self.dil.kucult(y) == self.dil.kucult(m):
                             ekle(d[1], d[0], y, 4.5 - .5 * sira)
-                elif m not in okumalar:      # bitişik yazı: harflere bölünemez, yalnızca Windows okuyabilir
+                elif m not in okumalar:      # joined-up writing: cannot be split into letters, only Windows can read it
                     u, a = min(olcu_of(h)[0] for h in m), max(olcu_of(h)[1] for h in m)
                     boy = (tum[3] - tum[1]) / max(.2, a - u)
                     okumalar[m] = Aday(m, -2.2 * n - .7 * sira, boy, tum[3] - boy * a)
@@ -268,7 +276,7 @@ class Motor:
 
     @staticmethod
     def _hizala(par, n, metin):
-        """Verilen metni çizgilere yerleştirmenin en iyi yolu: (puan, parçalar, sınıflar) ya da None."""
+        """Best way to lay the given text over the strokes: (score, pieces, classes) or None."""
         d = {0: (0.0, (), ())}
         for h in metin:
             y = {}
@@ -285,7 +293,7 @@ class Motor:
         return d.get(n)
 
     def duzelt(self, ham, okunan, dogru):
-        """Kullanıcı düzeltti: doğru metin çizgilere yerleştirilir, her harfin örneği öğrenilir."""
+        """The user corrected the text: lay it over the strokes and learn a sample of every letter."""
         dogru = dogru.strip()
         c = [hazirla(k) for k in ham if k]
         if not self.ogrenme or not dogru or not c:
@@ -300,7 +308,7 @@ class Motor:
                 k = sorted(k, key=lambda q: sum(sinir([q])[::2]))
                 r = sinir(k)
                 d = self._hizala(self._parcala(k, OTOMATIK, max(r[3] - r[1], 6)), len(k), metin)
-                if d and d[0] / len(k) > -6:       # kuşkulu bölünme öğrenilmez
+                if d and d[0] / len(k) > -6:       # doubtful splits are not learned
                     for h, p in zip(metin, d[1]):
                         self.ogrenme.ekle(k[p.bas:p.son], h)
         self.ogrenme.kelime_ogren(okunan, dogru)

@@ -1,8 +1,8 @@
-"""Ekrandaki öğeler: düzgün yazı, serbest çizgi, şekil. Öğeler değiştirilmez, yenisi konur (geri alma bu sayede basittir)."""
+"""Items on the screen: neat text, freehand stroke, shape. Items are never modified, only replaced (which keeps undo simple)."""
 import copy
 import math
 
-from .katman import Yol, buyuk_harf_orani, uzaklik
+from .katman import Resim, Yol, buyuk_harf_orani, uzaklik
 
 CIZGI, OK, DIKDORTGEN, ELIPS, UCGEN = "Çizgi", "Ok", "Dikdörtgen", "Daire / elips", "Üçgen"
 SEKILLER = [CIZGI, OK, DIKDORTGEN, ELIPS, UCGEN]
@@ -10,6 +10,36 @@ SEKILLER = [CIZGI, OK, DIKDORTGEN, ELIPS, UCGEN]
 
 class Oge:
     _yol = None
+    silinen = ()                # traces of the partial eraser: ((points, radius), ...)
+
+    def goster(self, r):
+        """Draws the item, leaving out the erased areas."""
+        if not self.silinen:
+            self.ciz(r)
+            return
+        d = r.disla(self.silinen)
+        self.ciz(r)
+        r.geri_yukle(d)
+
+    def maskele(self, silinen):
+        o = copy.copy(self)     # the shape is unchanged, so the ready drawing path is kept
+        o.silinen = tuple(silinen)
+        return o
+
+    def maske_kaydir(self, dx, dy, k=1.0, x0=0.0, y0=0.0):
+        """Eraser traces move with the item and grow k times around (x0, y0)."""
+        return tuple(([((x - x0) * k + x0 + dx, (y - y0) * k + y0 + dy) for x, y in n], r * k) for n, r in self.silinen)
+
+    def maske_denetle(self, eski):
+        """After erasing: None if nothing is left, the old item if the picture did not change."""
+        s = self.sinir()
+        l = []
+        for q in (self, eski):
+            r = Resim(max(1, math.ceil(s[2] - s[0]) + 2), max(1, math.ceil(s[3] - s[1]) + 2))
+            q.tasi(-math.floor(s[0]), -math.floor(s[1])).goster(r)
+            l.append(r.baytlar())
+            r.sil()
+        return None if not any(l[0]) else eski if l[0] == l[1] else self
 
     @property
     def yol(self):
@@ -40,7 +70,7 @@ class CizgiOge(Oge):
         r.ciz(self.yol, self.renk, self.kalinlik, 95 if self.fosfor else 255)
 
     def tasi(self, dx, dy):
-        return self.degistir(noktalar=[(x + dx, y + dy) for x, y in self.noktalar])
+        return self.degistir(noktalar=[(x + dx, y + dy) for x, y in self.noktalar], silinen=self.maske_kaydir(dx, dy))
 
     def degiyor(self, p, pay):
         n = self.noktalar
@@ -85,7 +115,7 @@ class SekilOge(Oge):
         r.ciz(self.yol, self.renk, self.kalinlik)
 
     def tasi(self, dx, dy):
-        return self.degistir(a=(self.a[0] + dx, self.a[1] + dy), b=(self.b[0] + dx, self.b[1] + dy))
+        return self.degistir(a=(self.a[0] + dx, self.a[1] + dy), b=(self.b[0] + dx, self.b[1] + dy), silinen=self.maske_kaydir(dx, dy))
 
     def degiyor(self, p, pay):
         n = self._koseler()
@@ -93,7 +123,7 @@ class SekilOge(Oge):
 
 
 class YaziOge(Oge):
-    """Tanınmış yazı. boy: büyük harf yüksekliği. murekkep, mboy, mtaban: kullanıcının asıl çizimi ve onun ölçüsü."""
+    """Recognized text. boy: capital height. murekkep, mboy, mtaban: the user's original drawing and its measurements."""
     def __init__(self, metin, tip, renk, x, taban, boy, murekkep, mboy, mtaban, secenekler, duzeltildi=False):
         self.metin, self.tip, self.renk, self.x, self.taban, self.boy = metin, tip, renk, x, taban, boy
         self.murekkep, self.mboy, self.mtaban, self.secenekler = murekkep, mboy, mtaban, secenekler
@@ -108,7 +138,7 @@ class YaziOge(Oge):
         return a[0] - 2, a[1] - 2, a[2] + 2, a[3] + 2
 
     def kutu(self):
-        """Satır kutusu: harflerin kendisinden bağımsız, büyük harf üstünden kuyruk altına."""
+        """Line box: independent of the letters themselves, from above the capitals to below the descenders."""
         return self.x, self.taban - 1.3 * self.boy, max(self.x + 1, self.yol.sinir()[2]), self.taban + .35 * self.boy
 
     def ciz(self, r):
@@ -116,7 +146,7 @@ class YaziOge(Oge):
         r.ciz(self.yol, self.renk, self.boy * .018)
 
     def tasi(self, dx, dy):
-        return self.degistir(x=self.x + dx, taban=self.taban + dy)
+        return self.degistir(x=self.x + dx, taban=self.taban + dy, silinen=self.maske_kaydir(dx, dy))
 
     def degiyor(self, p, pay):
         a = self.sinir()

@@ -1,9 +1,11 @@
-# Reads one drawing per line ("x,y x,y;x,y ..."), prints the Turkish recognizer's alternates as an ASCII JSON list.
+# Reads one drawing per line ("x,y x,y;x,y ..."), prints the recognizer's (1055 Turkish, 1033 English) alternates as an ASCII JSON list.
+param([int]$Lang = 1055)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName 'Microsoft.Ink, Version=6.1.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'
 Add-Type -AssemblyName System.Drawing
-$rec = (New-Object Microsoft.Ink.Recognizers).GetDefaultRecognizer(1055)
-if ($rec.Languages -notcontains 1055) { exit 1 }
+$rec = $null
+foreach ($r in (New-Object Microsoft.Ink.Recognizers)) { if ($r.Languages -contains $Lang) { $rec = $r; break } }
+if (-not $rec) { exit 1 }
 [Console]::Out.WriteLine('HAZIR'); [Console]::Out.Flush()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $out = @()

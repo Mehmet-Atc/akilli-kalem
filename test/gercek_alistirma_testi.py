@@ -1,4 +1,4 @@
-"""Alıştırma ekranına gerçek fare olaylarıyla üç harf yazar. Çalışırken fareye dokunma (yaklaşık 8 sn)."""
+"""Writes three letters in the practice window with real mouse events. Do not touch the mouse while it runs (about 8 s)."""
 import ctypes
 import os
 import sys
@@ -15,6 +15,7 @@ from kalem import uygulama as U
 
 ctypes.WinDLL("shcore").SetProcessDpiAwareness(1)
 u32 = ctypes.WinDLL("user32")
+U.ceviri.windows_dili = lambda: "tr"
 el = {h: c for h, _, c in reversed(O.elle())}
 
 
@@ -52,7 +53,7 @@ with tempfile.TemporaryDirectory() as g:
             u.kok.update()
             time.sleep(.002)
     ok = a.toplam == 3 and a.dogru == 3
-    print("GEÇTİ " if ok else "KALDI ", f"alıştırmada gerçek fareyle {a.dogru}/{a.toplam}", a.yanlis)
+    print("PASS " if ok else "FAIL ", f"practice with the real mouse {a.dogru}/{a.toplam}", a.yanlis)
     a.kapat()
     u.cik(False)
 sys.exit(not ok)
