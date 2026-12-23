@@ -30,6 +30,15 @@ The program learns how you write and shows your real accuracy.
 - Print the letters separately. Joined-up (cursive) writing is not read well.
 - If you only write numbers, choose **Numbers and math** in the settings.
 
+## Math
+Smart Pen reads math as well: digits, `+ − × ÷ = ( ) / % , .`, the symbols `< > ≠ ≤ ≥ ± √ π ° ∞ ≈`, and small raised
+`²` `³` as powers. Letters next to numbers are treated as variables (`2x+3=7`), and an expression written with gaps
+(`3 + 5 = 8`) is read as a whole. If you only write math, choose **Numbers and math** in the settings.
+
+## Choosing what to practise
+In the Practice window, **Choose what to practise…** lets you pick groups (small letters, capitals, digits,
+math symbols, the characters that were misread before) or single characters. The choice is remembered.
+
 ## Tools
 | Tool | What it does |
 |---|---|
@@ -52,8 +61,17 @@ Measured on computer-generated mouse-like writing in four handwriting styles the
 | Careful writing, 6 samples per letter taught | 98–99.9% |
 | Messy writing, 6 samples per letter taught | 95–98% |
 
-When look-alikes are counted separately, the second row becomes 90–95%. These are synthetic results;
-the Practice window shows the accuracy for your own hand.
+When look-alikes are counted separately, the second row becomes 90–95%.
+
+Whole math expressions read without a single mistake, same test set-up (Smart write mode, close and spaced writing):
+
+| Situation | Before this update | Now |
+|---|---|---|
+| Hand-made shapes, nothing taught | 66% | 92% |
+| Unseen styles, nothing taught | 35–63% | 60–84% |
+| Unseen styles, 3 samples of each digit and symbol taught | 36–63% | 79–92% |
+
+These are synthetic results; the Practice window shows the accuracy for your own hand.
 
 ## Good to know
 - A lone O and 0, or I and l, have the same shape. The program decides by size and neighbouring letters.
@@ -68,7 +86,7 @@ Letter size, the baseline and a small language model choose between look-alikes.
 ## Development
 Comments are in English; most names in the code are Turkish.
 
-- `python test/olcum.py model/sakli2.bin` measures accuracy on unseen handwriting styles.
+- `python test/olcum.py model/sakli.bin` measures accuracy on unseen handwriting styles.
 - `python test/uygulama_testi.py <folder>` and `python test/gercek_fare_testi.py <picture.png>` test the application.
 - `python egitim/egit.py model/harfler.bin 560` trains the model again (needs numpy and pygame).
 - `python paketle.py` creates the zip for sharing in `dist/`.

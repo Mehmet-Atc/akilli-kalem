@@ -1,11 +1,13 @@
 """Practice window: the requested letter is written; first the program's guess is measured, then the writing is learned."""
 import datetime
+import json
 import os
+import re
 import tkinter as tk
 
 from .arayuz import KENAR, PANEL, SOLUK, UZERI, VURGU, YAZI, Dugme
 from .ceviri import c as _
-from .dil import ALISTIRMA
+from .dil import ALISTIRMA, SEMBOLLER
 from .fare import BAS, BIRAK, SURUKLE, Fare
 from .motor import HARF, RAKAM, Olcu
 
@@ -13,8 +15,10 @@ from .motor import HARF, RAKAM, Olcu
 class Alistirma(tk.Toplevel):
     def __init__(self, ust, motor, klasor, olcek=1.0, bitince=None, bekleme=900):
         super().__init__(ust, bg=PANEL)
-        self.harfler = ALISTIRMA[motor.dil.ad]
-        self.motor, self.klasor, self.bitince, self.bekleme = motor, klasor, bitince, bekleme
+        self.motor, self.klasor, self.bitince, self.bekleme, self.olcek = motor, klasor, bitince, bekleme, olcek
+        # q, w, x are not Turkish letters, but x is the usual variable in math
+        self.tumu = ALISTIRMA[motor.dil.ad] + ("qwxQWX" if motor.dil.ad == "tr" else "") + SEMBOLLER
+        self.harfler = self._secim_oku()
         self.en, self.yuk, self.ust, self.taban = (int(v * olcek) for v in (480, 350, 95, 255))
         self.title(_("Alıştırma – Akıllı Kalem"))
         self.resizable(False, False)
@@ -24,6 +28,12 @@ class Alistirma(tk.Toplevel):
         ic.pack(padx=24, pady=18)
         self.istenen = tk.Label(ic, font=("Segoe UI Semibold", 22), bg=PANEL, fg=YAZI, anchor="w")
         self.istenen.pack(fill="x")
+        ust_satir = tk.Frame(ic, bg=PANEL)
+        ust_satir.pack(fill="x", pady=(2, 6))
+        self.secim_yazi = tk.Label(ust_satir, font=("Segoe UI", 10), bg=PANEL, fg=SOLUK, anchor="w")
+        self.secim_yazi.pack(side="left")
+        Dugme(ust_satir, _("Neyi çalışacağımı seç…"), is_=self.secim_ac, zemin=UZERI, pay=(10, 4)).pack(side="right")
+        self.secim_penceresi = None
         tk.Label(ic, text=_("Düz çizgilerin arasına yaz ve bekle. Küçük harfler kesikli çizgiden başlar."), font=("Segoe UI", 10), bg=PANEL, fg=SOLUK, anchor="w").pack(fill="x", pady=(0, 8))
         self.tuval = t = tk.Canvas(ic, width=self.en, height=self.yuk, bg="white", highlightthickness=1, highlightbackground=KENAR, cursor="pencil")
         t.pack()
@@ -43,9 +53,118 @@ class Alistirma(tk.Toplevel):
         self.goster()
         self._yokla()
 
+    def gruplar(self):
+        """(name, characters) for every group of the selection window."""
+        karisan = "".join(dict.fromkeys(h for h in self._karisanlar() if h in self.tumu))
+        a = "".join(h for h in self.tumu if h not in SEMBOLLER)
+        return [(_("Küçük harfler"), "".join(h for h in a if h.islower())), (_("Büyük harfler"), "".join(h for h in a if h.isupper())),
+                (_("Rakamlar"), "".join(h for h in a if h.isdigit())), (_("Matematik sembolleri"), SEMBOLLER), (_("Karıştırdıklarım"), karisan)]
+
+    def _karisanlar(self):
+        """Characters that were misread in earlier rounds (from the practice record) and in this one."""
+        m = " ".join(self.yanlis)
+        try:
+            with open(os.path.join(self.klasor, "alistirma-sonuclari.txt"), encoding="utf-8") as f:
+                m += " " + f.read()
+        except OSError:
+            pass
+        return [x[0] for x in re.findall(r"(\S)→", m)]
+
+    def _secim_dosyasi(self):
+        return os.path.join(self.klasor, "alistirma-secim.json")
+
+    def _secim_oku(self):
+        try:
+            with open(self._secim_dosyasi(), encoding="utf-8") as f:
+                secim = json.load(f).get(self.motor.dil.ad, "")
+            l = "".join(h for h in self.tumu if h in secim)
+            if l:
+                return l
+        except (OSError, ValueError, AttributeError):
+            pass
+        return ALISTIRMA[self.motor.dil.ad]
+
+    def secimi_uygula(self, karakterler):
+        """Starts a new round with the chosen characters, in the usual order."""
+        l = "".join(h for h in self.tumu if h in karakterler)
+        if not l:
+            return
+        self._kaydet()
+        self.temizle()
+        self.harfler, self.sira = l, 0
+        try:
+            os.makedirs(self.klasor, exist_ok=True)
+            v = {}
+            if os.path.exists(self._secim_dosyasi()):
+                with open(self._secim_dosyasi(), encoding="utf-8") as f:
+                    v = json.load(f)
+            v[self.motor.dil.ad] = l
+            with open(self._secim_dosyasi(), "w", encoding="utf-8") as f:
+                json.dump(v, f, ensure_ascii=False)
+        except (OSError, ValueError):
+            pass
+        self.goster()
+
+    def secim_ac(self):
+        if self.secim_penceresi:
+            self.secim_penceresi.destroy()
+        p = self.secim_penceresi = tk.Toplevel(self, bg=PANEL)
+        p.title(_("Neyi çalışacağımı seç…").rstrip("…"))
+        p.transient(self)
+        p.resizable(False, False)
+        ic = tk.Frame(p, bg=PANEL)
+        ic.pack(padx=18, pady=14)
+        secili, dd = set(self.harfler), {}
+
+        def boya():
+            for h, d in dd.items():
+                d.durum(secili=h in secili)
+            say.configure(text=_("{} karakter seçili").format(len(secili)))
+
+        def grup(l):
+            hepsi = all(h in secili for h in l)
+            for h in l:
+                (secili.discard if hepsi else secili.add)(h)
+            boya()
+
+        def tek(h):
+            (secili.discard if h in secili else secili.add)(h)
+            boya()
+        tk.Label(ic, text=_("Gruba tıkla ya da karakterleri tek tek seç."), font=("Segoe UI", 10), bg=PANEL, fg=SOLUK, anchor="w").pack(fill="x")
+        g = tk.Frame(ic, bg=PANEL)
+        g.pack(fill="x", pady=(6, 8))
+        for ad, l in self.gruplar():
+            d = Dugme(g, f"{ad} ({len(l)})", is_=lambda l=l: grup(l), zemin=UZERI, pay=(8, 4))
+            d.pack(side="left", padx=(0, 4))
+            if not l:
+                d.durum(etkin=False)
+        izgara = tk.Frame(ic, bg=PANEL)
+        izgara.pack(fill="x")
+        for i, h in enumerate(self.tumu):
+            dd[h] = Dugme(izgara, h, is_=lambda h=h: tek(h), yazi_tipi=("Segoe UI", 13), pay=(6, 1))
+            dd[h].grid(row=i // 15, column=i % 15, sticky="nsew", padx=1, pady=1)
+        alt = tk.Frame(ic, bg=PANEL)
+        alt.pack(fill="x", pady=(10, 0))
+        say = tk.Label(alt, font=("Segoe UI", 10), bg=PANEL, fg=SOLUK)
+        say.pack(side="left")
+
+        def tamam():
+            if secili:
+                self.secimi_uygula(secili)
+                p.destroy()
+                self.secim_penceresi = None
+        Dugme(alt, _("Başla"), is_=tamam, zemin=UZERI, pay=(14, 6)).pack(side="right")
+        boya()
+        p.update_idletasks()
+        p.geometry(f"+{self.winfo_rootx() + 20}+{self.winfo_rooty() + 60}")
+        self.secim_dugmeleri, self.secim_tamam = dd, tamam
+        return p
+
     def goster(self):
         h = self.harfler[self.sira]
-        self.istenen.configure(text=f"{_('Şunu yaz:')}  {h}   ({_('rakam' if h.isdigit() else 'büyük harf' if h.isupper() else 'küçük harf')})")
+        tur = 'rakam' if h.isdigit() else 'sembol' if h in SEMBOLLER else 'büyük harf' if h.isupper() else 'küçük harf'
+        self.istenen.configure(text=f"{_('Şunu yaz:')}  {h}   ({_(tur)})")
+        self.secim_yazi.configure(text=_("{}. karakter / {}").format(self.sira + 1, len(self.harfler)))
         if not self.toplam:
             m = _("Bir tur {} karakter. Şu ana kadar {} örnek öğrenildi. Üç tur yapman önerilir.").format(len(self.harfler), len(self.motor.ogrenme.ornekler))
         else:
@@ -105,7 +224,7 @@ class Alistirma(tk.Toplevel):
         if not c:
             return
         self.motor.ogrenme.bekle()                    # let the learning of the previous letter finish
-        l = self.motor.tani(c, RAKAM if h.isdigit() else HARF, Olcu(self.taban - self.ust, self.taban))
+        l = self.motor.tani(c, RAKAM if h.isdigit() or h in SEMBOLLER else HARF, Olcu(self.taban - self.ust, self.taban))
         o = l[0].metin if l else "?"
         self.toplam += 1
         if o == h:
@@ -140,6 +259,8 @@ class Alistirma(tk.Toplevel):
     def kapat(self):
         self._dur()
         self.after_cancel(self.yoklama)
+        if self.secim_penceresi:
+            self.secim_penceresi.destroy()
         self._kaydet()
         self.destroy()
         if self.bitince:

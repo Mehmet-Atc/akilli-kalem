@@ -17,7 +17,7 @@ TIPLER = ["Segoe Print", "Segoe Script", "Kristen ITC", "Lucida Handwriting Ital
           "Tahoma", "Trebuchet MS", "Verdana", "Tw Cen MT", "Gill Sans MT", "Eras Medium ITC", "Lucida Sans", "Berlin Sans FB",
           "Juice ITC", "Pristina", "Chiller", "Bahnschrift", "Gabriola", "Freestyle Script", "Rage Italic", "Mistral", "Segoe Print Bold", "Segoe Script Bold",
           "Lucida Sans Demibold Roman", "Tw Cen MT Condensed", "Agency FB", "Gill Sans MT Condensed"]
-TIP_HARFLERI = "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZQWXabcçdefgğhıijklmnoöprsştuüvyzqwx0123456789+-=×÷%()/?!:,"
+TIP_HARFLERI = "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZQWXabcçdefgğhıijklmnoöprsştuüvyzqwx0123456789+-=×÷%()/?!:,<>≠≤≥±√π°∞≈"
 
 
 def _egri(p):

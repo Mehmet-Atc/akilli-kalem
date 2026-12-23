@@ -85,12 +85,28 @@ class Yol:
         return self
 
     def yazi(self, metin, tip, em):
-        """Adds text so that its baseline is y=0."""
+        """Adds text so that its baseline is y=0. Characters missing from the font come from a fallback font."""
+        parcalar = []
+        for h in metin:
+            t = tip if h == " " or karakter_var(tip, h) else YEDEK
+            if parcalar and parcalar[-1][0] == t:
+                parcalar[-1][1] += h
+            else:
+                parcalar.append([t, h])
+        if len(parcalar) == 1:
+            return self._yazi(metin, tip, em, 0)
+        x = 0.0
+        for t, m in parcalar:
+            self._yazi(m, t, em, x)
+            x += genislik(m, t, em)
+        return self
+
+    def _yazi(self, metin, tip, em, x):
         aile, bicim, yuk, em_yuk = _aile(tip), c_void_p(), ctypes.c_uint16(), ctypes.c_uint16()
         gp.GdipGetCellAscent(aile, 0, byref(yuk))
         gp.GdipGetEmHeight(aile, 0, byref(em_yuk))
         gp.GdipStringFormatGetGenericTypographic(byref(bicim))
-        r = RectF(0, -em * yuk.value / em_yuk.value, 0, 0)
+        r = RectF(x, -em * yuk.value / em_yuk.value, 0, 0)
         gp.GdipAddPathString(self.p, c_wchar_p(metin), len(metin), aile, 0, c_float(em), byref(r), bicim)
         return self
 
@@ -107,7 +123,36 @@ class Yol:
         return r.x, r.y, r.x + r.w, r.y + r.h
 
 
-_aileler, _oran = {}, {}
+_aileler, _oran, _glif = {}, {}, {}
+YEDEK = "Segoe UI"
+g32.CreateFontW.restype = c_void_p
+g32.CreateFontW.argtypes = [c_int] * 5 + [c_uint32] * 8 + [c_wchar_p]
+g32.GetGlyphIndicesW.argtypes = [c_void_p, c_wchar_p, c_int, POINTER(ctypes.c_uint16), c_uint32]
+
+
+def karakter_var(tip, h):
+    """Does the font have a glyph for this character?"""
+    if (tip, h) not in _glif:
+        dc = g32.CreateCompatibleDC(None)
+        f = g32.CreateFontW(-64, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, tip)
+        eski = g32.SelectObject(dc, f)
+        n = ctypes.c_uint16()
+        g32.GetGlyphIndicesW(dc, h, 1, byref(n), 1)
+        g32.SelectObject(dc, eski)
+        g32.DeleteObject(f)
+        g32.DeleteDC(dc)
+        _glif[tip, h] = n.value != 0xFFFF
+    return _glif[tip, h]
+
+
+def genislik(metin, tip, em):
+    """Width taken by the text: from where it starts to the right edge of its ink, a small gap, and trailing spaces."""
+    govde = metin.rstrip(" ")
+    w = 0.0
+    if govde:
+        y = Yol()._yazi(govde, tip, em, 0)
+        w = y.sinir()[2] + .07 * em
+    return w + .28 * em * (len(metin) - len(govde))
 
 
 def _aile(tip):

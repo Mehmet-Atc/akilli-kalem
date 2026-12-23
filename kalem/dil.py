@@ -9,6 +9,7 @@ TR, EN = "tr", "en"
 SOZLUK = {TR: "sozluk.txt", EN: "sozluk_en.txt"}
 KULLANILMAYAN = {TR: "", EN: "ıİğĞşŞçÇöÖüÜ"}       # letters that do not exist in this language
 SEYREK = {TR: "qwxQWX", EN: ""}
+SEMBOLLER = "+-×÷=()<>≠≤≥±√π°∞≈%/,."
 ALISTIRMA = {TR: "abcçdefgğhıijklmnoöprsştuüvyzABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ0123456789",
              EN: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
 

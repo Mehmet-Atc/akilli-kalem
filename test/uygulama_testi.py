@@ -232,6 +232,57 @@ with tempfile.TemporaryDirectory() as gecici:
     a.temizle()
     a.kapat()
     kontrol("practice record written", os.path.exists(os.path.join(gecici, "alistirma-sonuclari.txt")))
+    # Practice: choosing what to practise, math symbols
+    from kalem.dil import SEMBOLLER
+    a = u.alistirma_ac()
+    p = a.secim_ac()
+    a.update()
+    gruplar = dict(a.gruplar())
+    kontrol("practice groups", "Matematik sembolleri" in gruplar and gruplar["Karıştırdıklarım"].startswith("0"), list(gruplar))
+    for h in a.harfler:                 # clear everything, then pick the math group and one letter
+        a.secim_dugmeleri[h]._bas()
+    [d for d in p.winfo_children()[0].winfo_children()[1].winfo_children() if "Matematik" in d.parcalar[0].cget("text")][0]._bas()
+    a.secim_dugmeleri["x"]._bas()
+    resim_pencere = p
+    a.update()
+    e = U.K.ekran_goruntusu(u.en, u.boy)
+    x0, y0, w0, h0 = p.winfo_rootx(), p.winfo_rooty(), p.winfo_width(), p.winfo_height()
+    rr = U.K.Resim(w0, h0)
+    U.K.g32.BitBlt(rr.dc, 0, 0, w0, h0, e.dc, x0, y0, 0xCC0020)
+    rr.png(os.path.join(cikti, "10-secim.png"), "#FFFFFF")
+    e.sil()
+    rr.sil()
+    a.secim_tamam()
+    kontrol("only the chosen characters are practised", a.harfler == "x" + SEMBOLLER, a.harfler)
+    say = 0
+    for h in SEMBOLLER[:8]:
+        while a.harfler[a.sira] != h:
+            a.gec()
+        for k in O.boz(el[h][0], r, 1, (a.taban - a.ust) / 100):
+            k = [(int(q[0] + 150), int(q[1] + a.ust)) for q in k]
+            a.basla(*k[0])
+            for q in k[1:]:
+                a.devam(*q)
+            a.bitir()
+        a.degerlendir()
+        say += a.yanlis[-1:] != [] and a.yanlis[-1].startswith(h)
+    kontrol("math symbols in practice", a.toplam == 8 and a.dogru >= 7, f"{a.dogru}/{a.toplam} {a.yanlis}")
+    a.kapat()
+    b = u.alistirma_ac()
+    kontrol("the choice is remembered", b.harfler == "x" + SEMBOLLER)
+    b.kapat()
+
+    # Math written on the screen, with the new symbols
+    u.temizle()
+    u.arac_sec(U.AKILLI)
+    yaz(u, "x≠10", 80, 300, 100)
+    u.bekle()
+    yaz(u, "3+5=8", 80, 500, 100)
+    u.bekle()
+    kontrol("math on the screen", metinler(u) == ["x≠10", "3+5=8"], metinler(u))
+    resim(u, "11-matematik.png")
+    u.oneri_kapat()
+
     # English: menu and recognition
     u.menu_dili_sec("en")
     u.kok.update()

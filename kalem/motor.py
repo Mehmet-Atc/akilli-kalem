@@ -20,7 +20,9 @@ BILINMIYOR = Olcu(None, None)
 OLCULER = {}
 for _hs, _o in {"acemnorsuvwxzı": (-.60, 0), "pqyg": (-.60, .35), "ğ": (-.86, .35), "j": (-.80, .35), "iöü": (-.82, 0), "çş": (-.60, .24),
                 "İÖÜĞ": (-1.25, 0), "ÇŞ": (-1, .24), "t": (-.88, 0), "+÷": (-.64, -.18), "×": (-.58, -.18), "=": (-.52, -.28), "-": (-.41, -.39),
-                ".": (-.04, 0), ",": (-.06, .16), "'": (-1, -.78), ":": (-.5, 0), "()": (-1.05, .10)}.items():
+                ".": (-.04, 0), ",": (-.06, .16), "'": (-1, -.78), ":": (-.5, 0), "()": (-1.05, .10),
+                "<>": (-.56, -.04), "≠": (-.66, -.14), "≤≥±": (-.68, -.04), "√": (-1.02, 0), "π": (-.6, 0), "°": (-1, -.74),
+                "∞": (-.5, -.16), "≈": (-.52, -.24), "²³": (-1.05, -.42)}.items():
     for _h in _hs:
         OLCULER[_h] = _o
 
@@ -31,6 +33,19 @@ def olcu_of(h):
 
 def hazirla(c, adim=2.0):
     return yumusat(esit_aralik(c, adim))
+
+
+def egim(c, r, p):
+    """A single straight stroke: slanted is a slash, upright is 1 / l / I."""
+    en, boy = r[2] - r[0], r[3] - r[1]
+    if boy < 6 or en > .75 * boy:
+        return
+    ust, alt = min(c, key=lambda q: q[1]), max(c, key=lambda q: q[1])
+    e = (ust[0] - alt[0]) / boy
+    k = 1.2 if e > .38 else -1.2 if e < .16 else 0
+    p[SINIF["/"][0]] += k
+    for s in SINIF["1"]:
+        p[s] -= k * .4
 
 
 def ic_bosluk(r):
@@ -94,27 +109,83 @@ def duzen(rs, metin, olcu):
     return -ceza, boy, taban
 
 
+ISLEM = "+-=×÷%<>≠≤≥±√≈/"
+DEGISKEN = "xyzabcnmkdtpπ"
+# smallest number of strokes a mouse needs for a symbol (a + cannot be drawn in one stroke)
+EN_AZ_CIZGI = {"+": 2, "=": 2, "≠": 3, "±": 2, "≈": 2, "÷": 2, "≤": 2, "≥": 2, "×": 2, ":": 2}
+SAYISAL = ISLEM + "²³π°∞()"
+
+
+def matematik(m, ondalik=","):
+    """Is the text a math expression (digits, operators, at most two letters in a row)? Returns (is_math, score)."""
+    if not any(h.isdigit() or h in SAYISAL for h in m):
+        return False, 0.0
+    harf = en = 0
+    for h in m:
+        harf = harf + 1 if h.isalpha() and h not in "π" else 0
+        en = max(en, harf)
+    harfler = sum(h.isalpha() and h != "π" for h in m)
+    if en > 2 or en == 2 and (harfler > 2 or not any(h.isdigit() for h in m)):
+        return False, 0.0                # "ki+ap" and "k1+ap" are misread words; "a+b=c" and "3ab" are math
+    p, n = 0.0, len(m)
+    for i, h in enumerate(m):
+        o, s = (m[i - 1] if i else " "), (m[i + 1] if i < n - 1 else " ")      # " " is in none of the sets below
+        rakam = any(q.isdigit() for q in m[max(0, i - 2):i + 3] if q != h)      # a digit nearby, also across 0,5
+        if h in "Ooı" and rakam or h in "lI" and rakam:
+            p -= 2.5                     # inside numbers: 0 and 1, not O and l
+        elif h in "SZBG" and rakam:
+            p -= 1.5
+        elif h.isupper():
+            p -= .8                      # variables are usually small letters
+        elif h.isalpha() and h not in DEGISKEN:
+            p -= 1.2                     # o, g, s, ı ... are hardly ever variables; usually a misread digit
+        if h == "X":
+            p -= 1.5
+        if h == "×" and not ((o.isdigit() or o == ")") and (s.isdigit() or s == "(")):
+            p -= 2.5                     # × only between numbers, otherwise it is the letter x
+        if h == "x" and o.isdigit() and s.isdigit():
+            p -= 1.5
+        if h in ".," and o.isdigit() and s.isdigit() and h != ondalik:
+            p -= 1.0
+        if h in "²³" and not (o.isalnum() or o == ")"):
+            p -= 3
+        if h in "+=×÷<>≤≥≠≈" and (i == 0 or i == n - 1):
+            p -= 1.5
+        if h in ISLEM and o in ISLEM and h not in "-√" and o not in "%":
+            p -= 2                       # two operators in a row
+        if h in ".,:" and o in "-+=÷" or o in ".,:" and h in "-+=÷":
+            p -= 2                       # "6.-2" is a misread 6÷2
+        if h.isdigit() and o in "²³":
+            p -= 2
+    return True, p
+
+
 def dilsel(m, olcu, dil=None):
     """Penalty for sequences that do not fit the spelling of the language, reward for those that do."""
     p = 0.0
+    mat, mp = matematik(m, "." if dil and dil.ad == "en" else ",")
+    if mat:
+        p += mp
     govde = m.rstrip(".,:!?").replace("'", "")
     if dil and len(govde) > 1 and govde.isalpha():
         p += dil.puan(govde)
     for i, h in enumerate(m):
         if h in (dil.seyrek if dil else "qwxQWX"):
             p -= 1
-        elif h in "'/:()!":
+        elif h in "'/:()!" and not (mat and h in "/()"):
             p -= .7
+        elif h in "<>≠≤≥±√π°∞≈" and not mat:
+            p -= 3
         elif h == "." and i < len(m) - 1:
             p -= .5
         if i:
             o = m[i - 1]
-            if o.isalpha() and h.isdigit() or o.isdigit() and h.isalpha():
-                p -= 2.5
+            if (o.isalpha() and h.isdigit() or o.isdigit() and h.isalpha()) and not mat:
+                p -= 3.5                 # a digit inside a word ("üç9en") is almost always a misread letter
             if o.islower() and h.isupper():
                 p -= 4
-            if h in "+=×÷%" and o.isalpha() or o in "+=×÷%/" and h.isalpha():
-                p -= 4
+            if (h in ISLEM and o.isalpha() or o in ISLEM and h.isalpha()) and not mat:
+                p -= 5
             if o in ".,'" and h in ".,'":
                 p -= 2
             if i > 1 and o.isupper() and m[i - 2].isupper() and h.islower():
@@ -153,7 +224,10 @@ def izinli(s, tur):
     if s == COP or tur == OTOMATIK:
         return True
     u = UYELER[s]
-    return not u[0].isdigit() and u[0] not in "+=÷%" if tur == HARF else any(h.isdigit() or h in "+-×=÷%()/:.," for h in u)
+    if tur == HARF:
+        return not u[0].isdigit() and u[0] not in "+=÷%<>≠≤≥±√π°∞≈"
+    # numbers and math: digits, operators and the usual variable letters
+    return any(h.isdigit() or h in "+-×=÷%()/:.,<>≠≤≥±√π°∞≈xyzabcn" for h in u)
 
 
 class Motor:
@@ -184,10 +258,16 @@ class Motor:
                 olcu = Olcu(a[0].boy, a[0].taban)
         if len(parcalar) < 2:
             return parcalar[0] if parcalar else []
-        ilk = [p[0].metin for p in parcalar]
+        # Words written with gaps are judged together: "1 0 0" or "3 + 5 = 8" is one math expression.
+        ondalik = "." if self.dil.ad == "en" else ","
+        tek = lambda m: matematik(m, ondalik)[1]
+        demet = [((), 0.0)]
+        for p in parcalar:
+            demet = sorted(((w + (a.metin,), s + a.puan - tek(a.metin)) for w, s in demet for a in p[:6]), key=lambda d: -d[1])[:40]
+        sonuc = sorted(((w, s + tek("".join(w))) for w, s in demet), key=lambda d: -d[1])
         boy, taban = (sum(getattr(p[0], a) for p in parcalar) / len(parcalar) for a in ("boy", "taban"))
-        l = [Aday(" ".join(ilk[:i] + [a.metin] + ilk[i + 1:]), a.puan - p[0].puan, boy, taban) for i, p in enumerate(parcalar) for a in p[1:]]
-        return [Aday(" ".join(ilk), 0, boy, taban)] + sorted(l, key=lambda a: -a.puan)[:12]
+        en = sonuc[0][1]
+        return [Aday(" ".join(w), s - en, boy, taban) for w, s in sonuc[:13]]
 
     @staticmethod
     def _kelimelere_bol(c, boy):
@@ -218,10 +298,15 @@ class Motor:
         puanlar = self._puanla([c[i:i + u] for i, u, _, _ in aday])
         for (i, u, r, ceza), p in zip(aday, puanlar):
             if max(r[2] - r[0], r[3] - r[1]) < max(5, genel * .13):
-                p = [EN_AZ] * (COP + 1)
-                p[SINIF["."][0]] = -.1
+                p = [EN_AZ] * (COP + 1)      # tiny: a dot, unless it sits high (degree sign, apostrophe)
+                p[SINIF["."][0]], p[SINIF["°"][0]], p[SINIF["'"][0]] = -.1, -.6, -.9
             else:
                 p = [max(EN_AZ, v * GUVEN) if izinli(k, tur) and (k == COP or self.uyeler[k]) else EN_AZ for k, v in enumerate(p)]
+                if u == 1:
+                    egim(c[i], r, p)
+                for h, n in EN_AZ_CIZGI.items():
+                    if u < n:
+                        p[SINIF[h][-1]] = EN_AZ
             ceza += ayir[i] / u             # divided because it will be multiplied by the number of strokes
             par[i, u] = Parca(i, i + u, r, [v - ceza for v in p])
         return par
