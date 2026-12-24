@@ -1,21 +1,34 @@
-MIT License
+Smart Pen (Akıllı Kalem) License
 
-Copyright (c) 2026 Mehmet-Atc
+Copyright 2026 Mehmet Atıcı (https://github.com/Mehmet-Atc). All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Smart Pen (Akıllı Kalem, "the Program") was developed by Mehmet Atıcı.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Use. You may download, install and use the Program free of charge, for any
+   lawful purpose.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Sharing. You may share complete, unmodified copies of the Program free of
+   charge, provided that you:
+   a) clearly name "Mehmet Atıcı" as the developer wherever you publish or offer
+      it, together with a link to https://github.com/Mehmet-Atc/akilli-kalem;
+   b) keep this license and all notices that come with the Program.
+
+3. Showing it publicly. If you present the Program in a publication, video,
+   website or product, you must name "Mehmet Atıcı" as its developer.
+
+4. Not allowed. You may not remove or change the developer's name, claim that
+   you or anyone else made the Program, or publish modified versions of it
+   without written permission from Mehmet Atıcı.
+
+5. Other software. The Program runs on software that is not part of it, such as
+   Python, numpy and components of Windows. Each is covered by its own license,
+   and nothing in this license limits the rights those licenses give you.
+
+6. Ending. These permissions end if you break these terms.
+
+7. No warranty. The Program is provided "as is", without warranty of any kind.
+   To the extent the law allows, Mehmet Atıcı is not liable for any damage that
+   results from using it.
+
+Versions of the Program published before 24 December 2026 were released under
+the MIT License; this license applies from that date on.

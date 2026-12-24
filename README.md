@@ -93,8 +93,9 @@ Comments are in English; most names in the code are Turkish.
 - `python egitim/egit.py model/harfler.bin 560` trains the model again (needs numpy and pygame).
 - `python paketle.py` creates the zip for sharing in `dist/`.
 
-## License
-Copyright © 2026 [Mehmet-Atc](https://github.com/Mehmet-Atc). Released under the [MIT License](LICENSE).
+## License and credit
+Copyright 2026 Mehmet Atıcı. All rights reserved.
 
-You may use, change and share this program, as long as the copyright notice and the license text are kept in all copies.
-When you share it, please credit **Mehmet-Atc – Smart Pen (Akıllı Kalem)** as the source.
+Smart Pen is free to use, and you may share complete, unmodified copies free of charge. Wherever you publish, offer or present it, you must name **Mehmet Atıcı** as the developer and keep the license. Copies must also link to this page. Modified versions may not be published without permission. The full terms are in [LICENSE](LICENSE).
+
+The program runs on software made by others (Python, numpy, Windows components), which is covered by its own licenses.
