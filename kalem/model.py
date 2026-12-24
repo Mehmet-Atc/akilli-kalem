@@ -10,8 +10,8 @@ except ImportError:
     numpy = None
 
 # Characters written with the same shape share a class; size and neighbours decide which one it is.
-UYELER = ("cC oO0° öÖ sS üÜ uU vV wW xX× zZ çÇ şŞ pP Iıl1 İi A B D E F G Ğ H J K L M N Q R T Y "
-          "a b d e f g ğ h j k l m n q r t y 1 2² 3³ 4 5 6 7 8 9 + - = ÷ % ( ) / ? ! : . , ' < > ≠ ≤ ≥ ± √ π ∞ ≈").split(" ")
+UYELER = ("cC oO0°⁰ öÖ sS üÜ uU vV wW xX× zZ çÇ şŞ pP Iıl1¹ İi A B D E F G Ğ H J K L M N Q R T Y "
+          "a b d e f g ğ h j k l m nⁿ q r t y 1¹ 2² 3³ 4⁴ 5⁵ 6⁶ 7⁷ 8⁸ 9⁹ + - = ÷ % ( ) / ? ! : . , ' < > ≠ ≤ ≥ ± √ π ∞ ≈").split(" ")
 COP = len(UYELER)                  # the "not a letter" class
 IZGARA, YON = 8, 4
 OZ = IZGARA * IZGARA * YON + 2

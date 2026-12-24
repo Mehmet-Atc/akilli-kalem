@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ornekler as O
 from kalem.model import COP, IZGARA, OZ, UYELER, YON
 
-GIZLI, PARTI = 320, 1024
+GIZLI, PARTI = int(os.environ.get("GIZLI", 320)), 1024    # hidden layer size can be changed for experiments
 
 
 def uygun(h, kaynak, c, u):
@@ -137,12 +137,18 @@ def ozellik(P, S):
     return np.concatenate([f, (w / b)[:, None], (h / b)[:, None]], 1).astype(np.float32)
 
 
+# How often each class is practised: math symbols are rarer in use than letters and digits, and having many of them
+# must not take training time away from the letters. "Not a letter" gets the same share as before (8 of COP + 8).
+AGIRLIK = np.array([1.0 if any(h.isalnum() for h in u) else .5 for u in UYELER] + [0.0])
+AGIRLIK[-1] = AGIRLIK.sum() * 8 / COP
+AGIRLIK /= AGIRLIK.sum()
+
+
 def uretici(orn, tohum, kuyruk):
     r = np.random.default_rng(tohum)
     P, S, tip, el, yt = sinif_listeleri(orn)
     while True:
-        y = r.integers(0, COP + 8, PARTI)
-        y[y > COP] = COP
+        y = r.choice(COP + 1, PARTI, p=AGIRLIK)
         no = np.empty(PARTI, int)
         for i, s in enumerate(y):
             if s == COP:

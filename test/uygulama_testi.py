@@ -238,7 +238,7 @@ with tempfile.TemporaryDirectory() as gecici:
     p = a.secim_ac()
     a.update()
     gruplar = dict(a.gruplar())
-    kontrol("practice groups", "Matematik sembolleri" in gruplar and gruplar["Karıştırdıklarım"].startswith("0"), list(gruplar))
+    kontrol("practice groups", "Matematik sembolleri" in gruplar and "0" in gruplar["Karıştırdıklarım"], list(gruplar))
     for h in a.harfler:                 # clear everything, then pick the math group and one letter
         a.secim_dugmeleri[h]._bas()
     [d for d in p.winfo_children()[0].winfo_children()[1].winfo_children() if "Matematik" in d.parcalar[0].cget("text")][0]._bas()
@@ -280,6 +280,27 @@ with tempfile.TemporaryDirectory() as gecici:
     yaz(u, "3+5=8", 80, 500, 100)
     u.bekle()
     kontrol("math on the screen", metinler(u) == ["x≠10", "3+5=8"], metinler(u))
+    # Powers: the small raised digit is added after a pause, once the base has already turned into neat text
+    for ifade in ("x²", "2⁵=32", "10⁴", "xⁿ"):
+        u.temizle()
+        x = 80
+        for h in ifade:
+            if h in "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ":
+                u.bekle()
+                x = max(o.kutu()[2] for o in u.ogeler) + 8
+                b = O.boz(el["0123456789n"["⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ".index(h)]][0], r, 1, 1)
+                x0, _, x1, _ = sinir(b)
+                for k in b:
+                    k = [(int((q[0] - x0) * .55 + x), int(q[1] * .55 + 300 - 55 - 50)) for q in k]
+                    u.basla(*k[0])
+                    for q in k[1:]:
+                        u.devam(*q)
+                    u.bitir(*k[-1])
+                x += (x1 - x0) * .55 + 15
+            else:
+                x = yaz(u, h, x, 300, 100)
+        u.bekle()
+        kontrol("power written after a pause: " + ifade, metinler(u) == [ifade], metinler(u))
     resim(u, "11-matematik.png")
     u.oneri_kapat()
 

@@ -31,9 +31,11 @@ The program learns how you write and shows your real accuracy.
 - If you only write numbers, choose **Numbers and math** in the settings.
 
 ## Math
-Smart Pen reads math as well: digits, `+ − × ÷ = ( ) / % , .`, the symbols `< > ≠ ≤ ≥ ± √ π ° ∞ ≈`, and small raised
-`²` `³` as powers. Letters next to numbers are treated as variables (`2x+3=7`), and an expression written with gaps
+Smart Pen reads math as well: digits, `+ − × ÷ = ( ) / % , .`, the symbols `< > ≠ ≤ ≥ ± √ π ° ∞ ≈`, and powers. Letters next to numbers are treated as variables (`2x+3=7`), and an expression written with gaps
 (`3 + 5 = 8`) is read as a whole. If you only write math, choose **Numbers and math** in the settings.
+
+**Powers:** write the exponent small and raised, right after the base: `x²`, `2⁵`, `10⁴`, `aⁿ`.
+You can also add it later, after the base has already turned into neat text.
 
 ## Choosing what to practise
 In the Practice window, **Choose what to practise…** lets you pick groups (small letters, capitals, digits,

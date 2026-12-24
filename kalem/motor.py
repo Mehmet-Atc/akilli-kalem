@@ -17,12 +17,13 @@ Parca = namedtuple("Parca", "bas son r p")
 BILINMIYOR = Olcu(None, None)
 
 # Top and bottom of each character when the capital height is 1 (baseline 0, up is negative).
+UST = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ"        # powers: written small and raised
 OLCULER = {}
 for _hs, _o in {"acemnorsuvwxzı": (-.60, 0), "pqyg": (-.60, .35), "ğ": (-.86, .35), "j": (-.80, .35), "iöü": (-.82, 0), "çş": (-.60, .24),
                 "İÖÜĞ": (-1.25, 0), "ÇŞ": (-1, .24), "t": (-.88, 0), "+÷": (-.64, -.18), "×": (-.58, -.18), "=": (-.52, -.28), "-": (-.41, -.39),
                 ".": (-.04, 0), ",": (-.06, .16), "'": (-1, -.78), ":": (-.5, 0), "()": (-1.05, .10),
                 "<>": (-.56, -.04), "≠": (-.66, -.14), "≤≥±": (-.68, -.04), "√": (-1.02, 0), "π": (-.6, 0), "°": (-1, -.74),
-                "∞": (-.5, -.16), "≈": (-.52, -.24), "²³": (-1.05, -.42)}.items():
+                "∞": (-.5, -.16), "≈": (-.52, -.24), UST: (-1.05, -.42)}.items():
     for _h in _hs:
         OLCULER[_h] = _o
 
@@ -110,10 +111,10 @@ def duzen(rs, metin, olcu):
 
 
 ISLEM = "+-=×÷%<>≠≤≥±√≈/"
-DEGISKEN = "xyzabcnmkdtpπ"
+DEGISKEN = "xyzabcnmkdtpπⁿ"
 # smallest number of strokes a mouse needs for a symbol (a + cannot be drawn in one stroke)
 EN_AZ_CIZGI = {"+": 2, "=": 2, "≠": 3, "±": 2, "≈": 2, "÷": 2, "≤": 2, "≥": 2, "×": 2, ":": 2}
-SAYISAL = ISLEM + "²³π°∞()"
+SAYISAL = ISLEM + UST + "π°∞()"
 
 
 def matematik(m, ondalik=","):
@@ -122,9 +123,9 @@ def matematik(m, ondalik=","):
         return False, 0.0
     harf = en = 0
     for h in m:
-        harf = harf + 1 if h.isalpha() and h not in "π" else 0
+        harf = harf + 1 if h.isalpha() and h not in "πⁿ" else 0
         en = max(en, harf)
-    harfler = sum(h.isalpha() and h != "π" for h in m)
+    harfler = sum(h.isalpha() and h not in "πⁿ" for h in m)
     if en > 2 or en == 2 and (harfler > 2 or not any(h.isdigit() for h in m)):
         return False, 0.0                # "ki+ap" and "k1+ap" are misread words; "a+b=c" and "3ab" are math
     p, n = 0.0, len(m)
@@ -147,7 +148,7 @@ def matematik(m, ondalik=","):
             p -= 1.5
         if h in ".," and o.isdigit() and s.isdigit() and h != ondalik:
             p -= 1.0
-        if h in "²³" and not (o.isalnum() or o == ")"):
+        if h in UST and not (o.isalnum() or o == ")" or o in UST):
             p -= 3
         if h in "+=×÷<>≤≥≠≈" and (i == 0 or i == n - 1):
             p -= 1.5
@@ -155,7 +156,7 @@ def matematik(m, ondalik=","):
             p -= 2                       # two operators in a row
         if h in ".,:" and o in "-+=÷" or o in ".,:" and h in "-+=÷":
             p -= 2                       # "6.-2" is a misread 6÷2
-        if h.isdigit() and o in "²³":
+        if h.isdigit() and h not in UST and o in UST:
             p -= 2
     return True, p
 
@@ -174,7 +175,7 @@ def dilsel(m, olcu, dil=None):
             p -= 1
         elif h in "'/:()!" and not (mat and h in "/()"):
             p -= .7
-        elif h in "<>≠≤≥±√π°∞≈" and not mat:
+        elif h in "<>≠≤≥±√π°∞≈" + UST and not mat:
             p -= 3
         elif h == "." and i < len(m) - 1:
             p -= .5
@@ -294,12 +295,16 @@ class Motor:
                 bosluk = ic_bosluk(rs[i:i + u]) / genel
                 if bosluk > .45 or (u > 1 and r[2] - r[0] > 2.6 * genel):
                     break               # a single letter is never this wide
-                aday.append((i, u, r, 3 + 20 * (bosluk - .10) if bosluk > .10 else 0))
+                aday.append((i, u, r, (3 + 20 * (bosluk - .10) if bosluk > .10 else 0)))
         puanlar = self._puanla([c[i:i + u] for i, u, _, _ in aday])
         for (i, u, r, ceza), p in zip(aday, puanlar):
             if max(r[2] - r[0], r[3] - r[1]) < max(5, genel * .13):
                 p = [EN_AZ] * (COP + 1)      # tiny: a dot, unless it sits high (degree sign, apostrophe)
-                p[SINIF["."][0]], p[SINIF["°"][0]], p[SINIF["'"][0]] = -.1, -.6, -.9
+                p[SINIF["."][0]] = -.1
+                # A dot right above a neighbouring stroke is the dot of i or j, never an apostrophe or a degree sign.
+                ustte = any(min(r[2], q[2]) - max(r[0], q[0]) > -.03 * genel for q in rs[max(0, i - 1):i] + rs[i + 1:i + 2])
+                if not ustte:
+                    p[SINIF["°"][0]], p[SINIF["'"][0]] = -.6, -.9
             else:
                 p = [max(EN_AZ, v * GUVEN) if izinli(k, tur) and (k == COP or self.uyeler[k]) else EN_AZ for k, v in enumerate(p)]
                 if u == 1:
