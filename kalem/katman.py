@@ -195,10 +195,25 @@ class Resim:
         gp.GdipGetImageGraphicsContext(self.im, byref(self.g))
         gp.GdipSetSmoothingMode(self.g, 4)
         gp.GdipSetPixelOffsetMode(self.g, 4)
+        self.d = (1.0, 0.0, 0.0)
+
+    def gorus(self, d):
+        """View: drawings are given in page coordinates and shown z times larger, moved by (tx, ty)."""
+        self.d = d = tuple(map(float, d))
+        if d == (1.0, 0.0, 0.0):
+            gp.GdipResetWorldTransform(self.g)
+            return
+        m = c_void_p()
+        gp.GdipCreateMatrix2(c_float(d[0]), c_float(0), c_float(0), c_float(d[0]), c_float(d[1]), c_float(d[2]), byref(m))
+        gp.GdipSetWorldTransform(self.g, m)
+        gp.GdipDeleteMatrix(m)
 
     def sinirla(self, r):
+        """Limits drawing to rectangle r of the picture (in pixels, whatever the view is)."""
         if r:
+            gp.GdipResetWorldTransform(self.g)
             gp.GdipSetClipRectI(self.g, r[0], r[1], r[2] - r[0], r[3] - r[1], 0)
+            self.gorus(self.d)
         else:
             gp.GdipResetClip(self.g)
 
@@ -240,9 +255,9 @@ class Resim:
         gp.GdipDrawPath(self.g, k, yol.p)
         gp.GdipDeletePen(k)
 
-    def doldur(self, yol, renk):
+    def doldur(self, yol, renk, a=255):
         f = c_void_p()
-        gp.GdipCreateSolidFill(argb(renk), byref(f))
+        gp.GdipCreateSolidFill(argb(renk, a), byref(f))
         gp.GdipFillPath(self.g, f, yol.p)
         gp.GdipDeleteBrush(f)
 

@@ -2,10 +2,32 @@
 import copy
 import math
 
-from .katman import Resim, Yol, buyuk_harf_orani, uzaklik
+from .katman import YEDEK, Resim, Yol, buyuk_harf_orani, karakter_var, uzaklik
 
 CIZGI, OK, DIKDORTGEN, ELIPS, UCGEN = "Çizgi", "Ok", "Dikdörtgen", "Daire / elips", "Üçgen"
 SEKILLER = [CIZGI, OK, DIKDORTGEN, ELIPS, UCGEN]
+
+
+def kokler(metin):
+    """What each root sign covers: [(index of √, end)]. A bracket is covered to its pair, otherwise letters, digits and powers."""
+    l = []
+    for i, h in enumerate(metin):
+        if h != "√":
+            continue
+        j = i + 1
+        if j < len(metin) and metin[j] == "(":
+            d = 0
+            for j in range(i + 1, len(metin)):
+                d += {"(": 1, ")": -1}.get(metin[j], 0)
+                if d == 0:
+                    break
+            j += 1
+        else:
+            while j < len(metin) and (metin[j].isalnum() or metin[j] in ".,πⁿ√"):
+                j += 1
+        if j > i + 1:
+            l.append((i, j))
+    return l
 
 
 class Oge:
@@ -130,7 +152,16 @@ class YaziOge(Oge):
         self.okunan, self.duzeltildi = metin, duzeltildi
 
     def kur(self):
-        y = Yol().yazi(self.metin, self.tip, self.boy / buyuk_harf_orani(self.tip))
+        em = self.boy / buyuk_harf_orani(self.tip)
+        y = Yol().yazi(self.metin, self.tip, em)
+        for i, j in kokler(self.metin):
+            # The bar of the root sign goes on over what is under it.
+            t = self.tip if karakter_var(self.tip, "√") else YEDEK
+            ust = Yol().yazi("√", t, em).sinir()[1]
+            a = Yol().yazi(self.metin[:i + 1], self.tip, em).sinir()[2]
+            b = Yol().yazi(self.metin[:j], self.tip, em).sinir()[2] + .04 * em
+            k = .075 * em
+            y.cizgiler([(a - .03 * em, ust), (b, ust), (b, ust + k), (a - .03 * em, ust + k)], True)
         return y.kaydir(self.x - y.sinir()[0], self.taban)
 
     def sinir(self):

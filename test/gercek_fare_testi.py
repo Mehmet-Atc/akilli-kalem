@@ -190,6 +190,32 @@ with tempfile.TemporaryDirectory() as g:
     surdur(u, kazi)
     dur(u, .3)
     kontrol("partial eraser with the real mouse", u.ayar["silgi"] == U.KISMI and u.ogeler[0].metin == o.metin and u.ogeler[0].silinen and len(u.geri) == adim + 1)
+    # Zoom with the real mouse: toolbar button, Ctrl + wheel, writing while zoomed
+    dugme(u, u.d_arac[U.AKILLI])
+    dur(u, .2)
+    dugme(u, u.d_yakinlas)
+    dur(u, .2)
+    kontrol("zoom button", abs(u.gorus[0] - 1.25) < 1e-6 and u.d_yakin.parcalar[0].cget("text") == "%125", u.gorus)
+
+    def teker():
+        git(900, 600)
+        time.sleep(.1)
+        u32.keybd_event(0x11, 0, 0, 0)
+        u32.mouse_event(0x0800, 0, 0, 120, 0)
+        time.sleep(.05)
+        u32.keybd_event(0x11, 0, 2, 0)
+    surdur(u, teker)
+    dur(u, .3)
+    kontrol("Ctrl + wheel zooms where the mouse is", abs(u.gorus[0] - 1.25 * 1.15) < 1e-6 and all(abs(a - b) < 1 for a, b in zip(u.ekranda(*u.dunya(900, 600)), (900, 600))), u.gorus)
+    n = len(u.ogeler)
+    surdur(u, lambda: yaz("ev", 300, 800, 100))
+    dur(u, 2)
+    y = u.ogeler[-1] if len(u.ogeler) > n else None
+    kontrol("writing while zoomed", y is not None and getattr(y, "metin", None) == "ev" and y.boy < 90, (getattr(y, "metin", None), y and round(y.boy)))
+    dugme(u, u.d_yakin)
+    dur(u, .2)
+    kontrol("back to actual size", u.gorus == (1.0, 0.0, 0.0))
+    u.oneri_kapat()
     d = u.d_arac[U.FARE]
     dugme(u, d)
     dur(u, .2)

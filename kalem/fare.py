@@ -75,7 +75,7 @@ class Fare:
         elif m == 0x20A:
             p = w.POINT(x, y)
             u32.ScreenToClient(h, ctypes.byref(p))
-            self.olaylar.append((TEKER, p.x, p.y, _is(a >> 16)))
+            self.olaylar.append((TEKER, p.x, p.y, (_is(a >> 16), bool(a & 8))))      # direction, Ctrl
             return 0
         s = u32.CallWindowProcW(self._eski, h, m, a, b)
         if m == 0x82:                                 # the window was destroyed

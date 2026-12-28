@@ -7,17 +7,22 @@ import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 import traceback
+import webbrowser
 from tkinter import filedialog, messagebox
 
 from . import katman as K
 from .alistirma import Alistirma
 from . import ceviri
+from . import dosya as D
+from . import guncelleme as G
 from .arayuz import KENAR, PANEL, SOLUK, UZERI, YAZI, Dugme, kutu_pencere
 from .ceviri import c as _
 from .dil import Dil
-from .fare import BAS, BIRAK, SAG, SURUKLE, Fare
+from .fare import BAS, BIRAK, SAG, SURUKLE, TEKER, Fare
+from .kesir import KesirOge
 from .model import Model, esit_aralik, yumusat
 from .motor import HARF, OTOMATIK, RAKAM, Motor
 from .ogeler import CIZGI, DIKDORTGEN, OK, SEKILLER, CizgiOge, SekilOge, YaziOge
@@ -27,7 +32,9 @@ from .yerlesim import yerlestir
 
 KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERI = os.path.join(KOK, "data")                      # personal records (not in git)
-FARE, AKILLI, KALEM, FOSFOR, SEKIL, SILGI, TASI = "fare", "akilli", "kalem", "fosfor", "sekil", "silgi", "tasi"
+FARE, AKILLI, KALEM, FOSFOR, SEKIL, SILGI, TASI, LAZER = "fare", "akilli", "kalem", "fosfor", "sekil", "silgi", "tasi", "lazer"
+PERDE, PERDE_KOLU = "#2A2F36", "#454C56"             # curtain colours: unlike both boards
+LAZER_OMUR = .8                                       # seconds a laser trace stays visible
 BUTUN, KISMI = "butun", "kismi"
 RENKLER = ["#1E3A8A", "#111111", "#D92D20", "#0B8043", "#E07B00", "#FFFFFF"]
 ZEMINLER = [None, "#FFFFFF", "#183029"]
@@ -59,11 +66,38 @@ class SilgiImleci:
         resim.ciz(yol, "#22302B", 1.5)
 
 
+class LazerIzi:
+    """Red dot of the laser pointer and the trace behind it, which fades away."""
+    def __init__(self, nokta, iz, r, an):
+        self.nokta, self.iz, self.r, self.an = nokta, iz, r, an
+
+    def sinir(self):
+        l = [(x, y) for x, y, _ in self.iz] + ([self.nokta] if self.nokta else [])
+        k = 2.2 * self.r + 2
+        return min(p[0] for p in l) - k, min(p[1] for p in l) - k, max(p[0] for p in l) + k, max(p[1] for p in l) + k
+
+    def ciz(self, resim):
+        # The trace is drawn in a few pieces, each one a little more faded; few pieces leave few overlapping joints.
+        n = len(self.iz)
+        for i in range(0, n - 1, max(1, n // 6)):
+            p = self.iz[i:i + max(1, n // 6) + 1]
+            g = 1 - (self.an - p[-1][2]) / LAZER_OMUR
+            if g > 0 and len(p) > 1:
+                y = K.Yol().cizgiler([(x, y) for x, y, _ in p])
+                resim.ciz(y, "#FF2A2A", 2.6 * self.r, int(70 * g))
+                resim.ciz(y, "#FF2A2A", 1.1 * self.r, int(230 * g))
+        if self.nokta:
+            (x, y), r = self.nokta, self.r
+            resim.doldur(K.Yol().elips(x - 2 * r, y - 2 * r, 4 * r, 4 * r), "#FF2A2A", 60)
+            resim.doldur(K.Yol().elips(x - r, y - r, 2 * r, 2 * r), "#FF2020")
+            resim.doldur(K.Yol().elips(x - r / 3, y - r / 3, r / 1.5, r / 1.5), "#FFFFFF", 200)
+
+
 class Uygulama:
     def __init__(self, veri=VERI, model=os.path.join(KOK, "model", "harfler.bin")):
         self.veri = veri
         m = Model(model)
-        self.ayar = {"tip": "Segoe Print", "bekleme": 0.8, "kalinlik": 4, "renk": RENKLER[0], "silgi": BUTUN, "silgi_boy": 24, "menu_dili": ceviri.windows_dili(), "yazi_dili": ceviri.windows_dili()}
+        self.ayar = {"tip": "Segoe Print", "bekleme": 0.8, "kalinlik": 4, "renk": RENKLER[0], "silgi": BUTUN, "silgi_boy": 24, "menu_dili": ceviri.windows_dili(), "yazi_dili": ceviri.windows_dili(), "guncelleme": True}
         self._ayar_oku()
         ceviri.dil_sec(self.ayar["menu_dili"])
         d = self.ayar["yazi_dili"]
@@ -75,6 +109,10 @@ class Uygulama:
         self.imlec, self.silgi_ucu = None, None
         self.silgi_izli, self.silgi_tut = set(), []      # items marked during this drag
         self.canli_sinir, self.cag, self.oneri, self.oneri_zaman = None, 0, None, None
+        self.gorus, self.kaydirma = (1.0, 0.0, 0.0), None      # view: zoom and shift of the page on the screen
+        self.sayfalar, self.sayfa_no, self.dosya_yolu, self.degisti = [None], 0, None, False
+        self.lazer, self.lazer_basili, self.lazer_zaman, self.perde = [], False, None, None
+        self.yeni_surum = None
         self.kuyruk = queue.Queue()
 
         self.kok = k = tk.Tk()
@@ -97,7 +135,7 @@ class Uygulama:
         self.taban, self.ekran = K.Resim(self.en, self.boy), K.Resim(self.en, self.boy)
         self._cubuk_kur()
         self.fare = Fare(g, self._fare_olayi)
-        g.bind("<Motion>", lambda e: self._imlec_gez((e.x, e.y)), add="+")
+        g.bind("<Motion>", lambda e: self._imlec_gez(self.dunya(e.x, e.y)), add="+")
         g.bind("<Leave>", lambda e: self._imlec_gez(None), add="+")
         K.ustunde_tut(v, g)
         self._cubuk_bagla()
@@ -106,12 +144,23 @@ class Uygulama:
         self.arac_sec(AKILLI)
         self.yenile()
         threading.Thread(target=self._kisayol, daemon=True).start()
+        if self.ayar["guncelleme"]:
+            threading.Thread(target=lambda: self.kuyruk.put(("surum", G.denetle(self.veri))), daemon=True).start()
         self._yokla()
 
     def _tuslar(self, p):
         p.bind("<Control-z>", lambda e: self.geri_al())
         p.bind("<Control-y>", lambda e: self.yinele())
         p.bind("<Escape>", lambda e: self.arac_sec(FARE))
+        p.bind("<Control-s>", lambda e: self.kaydet())
+        p.bind("<Control-o>", lambda e: self.ac())
+        for t in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
+            p.bind(t, lambda e: self.yakinlas(1.25))
+        for t in ("<Control-minus>", "<Control-KP_Subtract>"):
+            p.bind(t, lambda e: self.yakinlas(1 / 1.25))
+        p.bind("<Control-0>", lambda e: self.gorus_sifirla())
+        p.bind("<Prior>", lambda e: self.sayfa_git(self.sayfa_no - 1))
+        p.bind("<Next>", lambda e: self.sayfa_git(self.sayfa_no + 1))
 
     def _cubuk_bagla(self):
         self.cubuk.update()
@@ -157,6 +206,8 @@ class Uygulama:
             for d in ("menu_dili", "yazi_dili"):
                 if v.get(d) in ceviri.DILLER:
                     self.ayar[d] = v[d]
+            if isinstance(v.get("guncelleme"), bool):
+                self.ayar["guncelleme"] = v["guncelleme"]
             if v.get("silgi") in (BUTUN, KISMI):
                 self.ayar["silgi"] = v["silgi"]
             self.ayar["silgi_boy"] = min(150, max(6, float(v.get("silgi_boy", 24))))
@@ -171,26 +222,64 @@ class Uygulama:
             json.dump(self.ayar, f, ensure_ascii=False)
 
     # ---- View ----
+    def dunya(self, x, y):
+        """Screen point -> page point."""
+        z, tx, ty = self.gorus
+        return (x - tx) / z, (y - ty) / z
+
+    def ekranda(self, x, y):
+        """Page point -> screen point."""
+        z, tx, ty = self.gorus
+        return x * z + tx, y * z + ty
+
+    def _ekran_r(self, r):
+        a, b = self.ekranda(r[0], r[1]), self.ekranda(r[2], r[3])
+        return a[0], a[1], b[0], b[1]
+
     def _kirp(self, r):
+        """Page rectangle -> the screen pixels it covers (None if off the screen)."""
+        r = self._ekran_r(r)
         r = (max(0, int(r[0]) - 3), max(0, int(r[1]) - 3), min(self.en, int(r[2]) + 4), min(self.boy, int(r[3]) + 4))
         return r if r[2] > r[0] and r[3] > r[1] else None
 
+    def gorus_sec(self, z, tx, ty):
+        z = min(8.0, max(.25, z))
+        if z != self.gorus[0]:
+            self.son_boy = None                       # the size of the last text is not forced on text written at another zoom
+        self.gorus = (z, tx, ty)
+        for r in (self.taban, self.ekran):
+            r.gorus(self.gorus)
+        if hasattr(self, "d_yakin"):
+            self.d_yakin.parcalar[0].configure(text=_("%{}").format(round(100 * self.gorus[0])))
+        self.oneri_kapat()
+        self.yenile()
+
+    def yakinlas(self, k, merkez=None):
+        """Zooms k times around screen point merkez (default: the middle of the screen); the point under it stays put."""
+        mx, my = merkez or (self.en / 2, self.boy / 2)
+        x, y = self.dunya(mx, my)
+        z = min(8.0, max(.25, self.gorus[0] * k))
+        self.gorus_sec(z, mx - x * z, my - y * z)
+
+    def gorus_sifirla(self):
+        self.gorus_sec(1.0, 0.0, 0.0)
+
     def yenile(self, bolge=None):
-        """Redraws the items; with bolge only those touching it (keeps the eraser smooth on a full page)."""
+        """Redraws the items; with bolge (page units) only those touching it (keeps the eraser smooth on a full page)."""
         t = self.taban
         r = self._kirp(bolge) if bolge else None
         if bolge and not r:
             return
         t.sinirla(r)
         t.temizle(ZEMINLER[self.zemin])
+        g = bolge or (*self.dunya(0, 0), *self.dunya(self.en, self.boy))
         for o in sorted(self.ogeler, key=lambda o: not getattr(o, "fosfor", False)):     # the highlighter stays below the text
-            if r:
-                s = o.sinir()
-                if s[2] < r[0] or s[0] > r[2] or s[3] < r[1] or s[1] > r[3]:
-                    continue
+            s = o.sinir()
+            if s[2] < g[0] or s[0] > g[2] or s[3] < g[1] or s[1] > g[3]:
+                continue
             o.goster(t)
         if r:
-            self._canli_ciz(bolge=r)
+            self._canli_ciz(bolge=bolge)
             return
         if self.secili in self.ogeler:
             s = self.secili.sinir()
@@ -202,7 +291,7 @@ class Uygulama:
 
     def _canlilar(self):
         a = self.ayar
-        l = [CizgiOge(c, a["renk"], min(a["kalinlik"], 4) * self.olcek) for c in self.islenen + self.bekleyen]
+        l = [CizgiOge(c, a["renk"], min(a["kalinlik"], 4) * self._ince()) for c in self.islenen + self.bekleyen]
         if self.suan:
             if self.arac == SEKIL:
                 l.append(self._sekil(self.suan[-1]))
@@ -210,19 +299,40 @@ class Uygulama:
                 l.append(CizgiOge(self.suan, a["renk"], self._kalinlik(), self.arac == FOSFOR))
         if self.arac == SILGI and self.imlec:
             l.append(SilgiImleci(self.imlec, self._silgi_r()))
+        if self.arac == LAZER and (self.imlec or self.lazer):
+            l.append(LazerIzi(self.imlec, self.lazer, 6 * self._ince(), time.monotonic()))
         return l
 
     def _silgi_r(self):
-        return self.ayar["silgi_boy"] * self.olcek / 2
+        return self.ayar["silgi_boy"] * self._ince() / 2
+
+    def _ince(self):
+        """Screen pixels of the user's settings in page units: a pen looks equally thick at any zoom."""
+        return self.olcek / self.gorus[0]
 
     def _imlec_gez(self, p):
-        if self.arac == SILGI and p != self.imlec:
+        if self.arac in (SILGI, LAZER) and p != self.imlec:
             self.imlec = p
             self._canli_ciz()
 
+    # ---- Laser pointer ----
+    def _lazer_ekle(self, x, y):
+        self.imlec = (x, y)
+        self.lazer.append((x, y, time.monotonic()))
+        if not self.lazer_zaman:
+            self._lazer_sondur()
+        self._canli_ciz()
+
+    def _lazer_sondur(self):
+        """Every 30 ms the old part of the trace disappears."""
+        an = time.monotonic()
+        self.lazer = [p for p in self.lazer if an - p[2] < LAZER_OMUR]
+        self._canli_ciz()
+        self.lazer_zaman = self.kok.after(30, self._lazer_sondur) if self.lazer or self.lazer_basili else None
+
     def _kalinlik(self):
         k = self.ayar["kalinlik"]
-        return self.olcek * (14 + 2 * k if self.arac == FOSFOR else min(k, 4) if self.arac == AKILLI else k)
+        return self._ince() * (14 + 2 * k if self.arac == FOSFOR else min(k, 4) if self.arac == AKILLI else k)
 
     def _canli_ciz(self, hepsi=False, bolge=None):
         """Updates only the part that changed, so the mouse stays smooth."""
@@ -230,6 +340,7 @@ class Uygulama:
         s = [o.sinir() for o in l[-1:]] + ([self.canli_sinir] if self.canli_sinir else []) + ([bolge] if bolge else [])
         self.canli_sinir = l[-1].sinir() if l else None
         r = (0, 0, self.en, self.boy) if hepsi else self._kirp((min(q[0] for q in s), min(q[1] for q in s), max(q[2] for q in s), max(q[3] for q in s))) if s else None
+        self.ekran.gorus(self.gorus)
         if not r:
             return
         self.ekran.kopyala(self.taban, r)
@@ -245,7 +356,7 @@ class Uygulama:
         self.arac, self.secili, self.imlec = a, None, None
         if a != FARE:
             self.onceki_arac = a
-            self.girdi.configure(cursor={SILGI: "none", TASI: "fleur", SEKIL: "crosshair"}.get(a, "pencil"))
+            self.girdi.configure(cursor={SILGI: "none", LAZER: "none", TASI: "fleur", SEKIL: "crosshair"}.get(a, "pencil"))
             self.girdi.deiconify()
             self.girdi.focus_force()                  # focus is taken in advance so the first stroke is not delayed
         else:
@@ -256,11 +367,12 @@ class Uygulama:
         self.yenile()
 
     def _sirala(self):
-        for p in (self.girdi, self.goruntu, self.cubuk):
-            p.lift()
+        for p in (self.girdi, self.goruntu, self.perde, self.cubuk):
+            if p:
+                p.lift()
 
     def _bul(self, p):
-        l = [o for o in reversed(self.ogeler) if o.degiyor(p, 6)]
+        l = [o for o in reversed(self.ogeler) if o.degiyor(p, 6 / self.gorus[0])]
         return min(l, key=lambda o: getattr(o, "fosfor", False), default=None)      # the highlighter is at the bottom
 
     def _sekil(self, p, duzgun=False):
@@ -271,9 +383,13 @@ class Uygulama:
             else:
                 m = max(abs(bx - ax), abs(by - ay))
                 bx, by = ax + (m if bx >= ax else -m), ay + (m if by >= ay else -m)
-        return SekilOge(self.sekil, (ax, ay), (bx, by), self.ayar["renk"], self.ayar["kalinlik"] * self.olcek)
+        return SekilOge(self.sekil, (ax, ay), (bx, by), self.ayar["renk"], self.ayar["kalinlik"] * self._ince())
 
     def _fare_olayi(self, tur, x, y, ek):
+        if tur == TEKER:
+            self.tekerlek(*self.dunya(x, y), ek[0], ek[1])
+            return
+        x, y = self.dunya(x, y)
         if tur == BAS:
             self.basla(x, y)
         elif tur == SURUKLE:
@@ -285,14 +401,16 @@ class Uygulama:
                 self.girdi.focus_force()
         elif tur == SAG:
             self.sag_tik(x, y)
-        else:
-            self.tekerlek(x, y, ek)
 
     def basla(self, x, y):
         self.oneri_kapat()
         self.panel_kapat()
         self._zaman_dur()
         self.ilk = (x, y)
+        if self.arac == LAZER:
+            self.lazer_basili = True
+            self._lazer_ekle(x, y)
+            return
         if self.arac in (SILGI, TASI):
             self.onceki = list(self.ogeler)
             if self.arac == SILGI:
@@ -300,18 +418,27 @@ class Uygulama:
                 self._sil((x, y))
             else:
                 self.tasinan = self.secili = self._bul((x, y))
+                self.kaydirma = None if self.tasinan else self.ekranda(x, y)     # on an empty place the page is moved
                 self.yenile()
             return
         self.suan = [(x, y)]
         self._canli_ciz()
 
     def devam(self, x, y, shift=False, ciz=True):
-        if self.arac == SILGI:
+        if self.arac == LAZER:
+            if self.lazer_basili:
+                self._lazer_ekle(x, y)
+        elif self.arac == SILGI:
             self.imlec = (x, y)
             self._sil((x, y))
             self._canli_ciz()
         elif self.arac == TASI:
-            if self.tasinan in self.ogeler:
+            if self.kaydirma:
+                e = self.ekranda(x, y)
+                z, tx, ty = self.gorus
+                self.gorus_sec(z, tx + e[0] - self.kaydirma[0], ty + e[1] - self.kaydirma[1])
+                self.kaydirma = e
+            elif self.tasinan in self.ogeler:
                 i = self.ogeler.index(self.tasinan)
                 self.tasinan = self.secili = self.ogeler[i].tasi(x - self.ilk[0], y - self.ilk[1])
                 self.ogeler = self.ogeler[:i] + [self.tasinan] + self.ogeler[i + 1:]
@@ -326,6 +453,9 @@ class Uygulama:
                 self._canli_ciz()
 
     def bitir(self, x, y, shift=False):
+        if self.arac == LAZER:
+            self.lazer_basili = False
+            return
         if self.arac in (SILGI, TASI):
             if self.arac == SILGI and self.onceki is not None:
                 self._sil((x, y))
@@ -333,7 +463,8 @@ class Uygulama:
             if self.onceki is not None and self.onceki != self.ogeler:
                 self.geri.append(self.onceki)
                 self.ileri.clear()
-            self.onceki = self.tasinan = None
+                self.degisti = True
+            self.onceki = self.tasinan = self.kaydirma = None
             self.yenile()
             return
         if not self.suan:
@@ -374,7 +505,7 @@ class Uygulama:
             self._zaman_kur(60)
             return
         self.islenen, self.bekleyen = self.bekleyen, []
-        yazilar = [o for o in self.ogeler if isinstance(o, YaziOge)]
+        yazilar = [o for o in self.ogeler if isinstance(o, (YaziOge, KesirOge))]
         a = (self.motor, [list(c) for c in self.islenen], yazilar, self.ayar["renk"], self.ayar["tip"], self.tur, self.son_boy)
         threading.Thread(target=self._oku, args=(self.cag, a), daemon=True).start()
 
@@ -393,7 +524,7 @@ class Uygulama:
         yeni, eski = s
         l = list(self.ogeler)
         if not yeni:                                  # if it could not be read the drawing is not lost, it stays as it is
-            l += [CizgiOge(k, a[3], min(self.ayar["kalinlik"], 4) * self.olcek) for k in c]
+            l += [CizgiOge(k, a[3], min(self.ayar["kalinlik"], 4) * self._ince()) for k in c]
         elif eski in l:
             l[l.index(eski)] = yeni
         else:
@@ -401,8 +532,8 @@ class Uygulama:
         if yeni:
             self.son_boy = yeni.boy
         self._uygula(l)
-        if yeni and not self.suan and not self.bekleyen and self.arac == AKILLI:
-            self.oneri_ac(yeni)
+        if yeni and not self.suan and not self.bekleyen and self.arac == AKILLI and (yeni.son if isinstance(yeni, KesirOge) else yeni):
+            self.oneri_ac(yeni.son if isinstance(yeni, KesirOge) else yeni)
 
     def _yokla(self):
         self.kok.after(10, self._yokla)
@@ -412,6 +543,10 @@ class Uygulama:
                 m = self.kuyruk.get_nowait()
                 if m[0] == "okundu":
                     self._okundu(*m[1:])
+                elif m[0] == "surum":
+                    if m[1] and self.ayar["guncelleme"]:
+                        self.yeni_surum = m[1]
+                        self._surum_goster()
                 else:
                     self.arac_sec(self.onceki_arac if self.arac == FARE else FARE)
         except queue.Empty:
@@ -455,9 +590,9 @@ class Uygulama:
                 self.oneri_zaman = None
         d_yaz = Dugme(ic, _("Yaz…"), is_=yaz, zemin=UZERI, ipucu=_("Doğrusunu klavyeyle yaz, Enter'a bas"))
         d_yaz.pack(side="left", padx=2)
-        Dugme(ic, simge="\uE74D", is_=lambda: (self.oneri_kapat(), self._uygula([o for o in self.ogeler if o is not y])), ipucu=_("Bu yazıyı sil")).pack(side="left", padx=1)
+        Dugme(ic, simge="\uE74D", is_=lambda: (self.oneri_kapat(), self._degistir(y, None)), ipucu=_("Bu yazıyı sil")).pack(side="left", padx=1)
         p.update_idletasks()
-        k, w, h = y.kutu(), p.winfo_reqwidth(), p.winfo_reqheight()
+        k, w, h = self._ekran_r(y.kutu()), p.winfo_reqwidth(), p.winfo_reqheight()
         ust = k[3] + 8 if k[3] + 8 + h < self.boy else k[1] - h - 8
         p.geometry(f"+{int(max(4, min(k[0], self.en - w - 4)))}+{int(max(4, ust))}")
         p.deiconify()
@@ -482,19 +617,37 @@ class Uygulama:
     def duzelt(self, y, dogru):
         self.oneri_kapat()
         dogru = dogru.strip()
-        if not dogru or y not in self.ogeler:
+        if not dogru or y not in self._yazilar():
             return
         try:
             self.motor.duzelt(y.murekkep, y.okunan, dogru)
         except Exception:
             hata_yaz(traceback.format_exc())
-        l = list(self.ogeler)
-        l[l.index(y)] = y.degistir(metin=dogru, duzeltildi=True, silinen=())
+        self._degistir(y, y.degistir(metin=dogru, duzeltildi=True, silinen=()))
+
+    def _degistir(self, y, yeni):
+        """Replaces text y (on its own or inside a fraction) with yeni; None deletes it."""
+        l = []
+        for o in self.ogeler:
+            if o is y:
+                o = yeni
+            elif isinstance(o, KesirOge) and y in (o.pay, o.payda):
+                o = o.degistir(**{"pay" if o.pay is y else "payda": yeni})
+                o = o.yerles() if o.pay or o.payda else None
+            if o is not None:
+                l.append(o)
         self._uygula(l)
+
+    def _yazilar(self):
+        """Every text, also the numerators and denominators of fractions."""
+        l = []
+        for o in self.ogeler:
+            l += o.parcalar if isinstance(o, KesirOge) else [o] if isinstance(o, YaziOge) else []
+        return l
 
     def sag_tik(self, x, y):
         self.donustur()
-        o = next((o for o in reversed(self.ogeler) if isinstance(o, YaziOge) and o.kutu()[0] - 4 <= x <= o.kutu()[2] + 4 and o.kutu()[1] <= y <= o.kutu()[3]), None)
+        o = next((o for o in reversed(self._yazilar()) if o.kutu()[0] - 4 <= x <= o.kutu()[2] + 4 and o.kutu()[1] <= y <= o.kutu()[3]), None)
         if o:
             self.oneri_ac(o, True)
         else:
@@ -539,7 +692,10 @@ class Uygulama:
             self.ogeler = [o for o in l if o is not None]
         self.silgi_ucu, self.silgi_izli, self.silgi_tut = None, set(), []
 
-    def tekerlek(self, x, y, yon):
+    def tekerlek(self, x, y, yon, ctrl=False):
+        if ctrl:                                      # Ctrl + wheel: zoom where the mouse is
+            self.yakinlas(1.15 if yon > 0 else 1 / 1.15, self.ekranda(x, y))
+            return
         if self.arac == SILGI:
             self.ayar["silgi_boy"] = min(150, max(6, round(self.ayar["silgi_boy"] + (4 if yon > 0 else -4))))
             self._canli_ciz()
@@ -556,6 +712,7 @@ class Uygulama:
         self.geri.append(self.ogeler)
         self.ileri.clear()
         self.ogeler = yeni
+        self.degisti = True
         self.yenile()
 
     def geri_al(self):
@@ -571,6 +728,7 @@ class Uygulama:
         elif self.geri:
             self.ileri.append(self.ogeler)
             self.ogeler = self.geri.pop()
+            self.degisti = True
         self.yenile()
 
     def yinele(self):
@@ -578,6 +736,7 @@ class Uygulama:
         if self.ileri:
             self.geri.append(self.ogeler)
             self.ogeler = self.ileri.pop()
+            self.degisti = True
             self.yenile()
 
     def temizle(self):
@@ -591,6 +750,7 @@ class Uygulama:
 
     def zemin_degistir(self):
         self.zemin = (self.zemin + 1) % len(ZEMINLER)
+        self.degisti = True
         if self.zemin and self.ayar["renk"] == ZEMINLER[self.zemin]:
             self.renk_sec(RENKLER[0])
         elif self.zemin == 2 and self.ayar["renk"] in RENKLER[:2]:
@@ -604,12 +764,204 @@ class Uygulama:
             d.configure(highlightbackground=YAZI if q == r else PANEL)
         self.ayar_yaz()
 
+    # ---- Pages ----
+    def _sayfa_al(self):
+        return {"ogeler": self.ogeler, "geri": self.geri, "ileri": self.ileri, "zemin": self.zemin, "gorus": self.gorus}
+
+    def _sayfa_ver(self, no):
+        s = self.sayfalar[no]
+        self.sayfa_no, self.ogeler, self.geri, self.ileri, self.zemin = no, s["ogeler"], s.get("geri", []), s.get("ileri", []), s["zemin"]
+        self.secili, self.son_boy, self.tasinan = None, None, None
+        self.gorus_sec(*s["gorus"])
+        self._sayfa_yazisi()
+
+    def _sayfa_yazisi(self):
+        if hasattr(self, "d_sayfa"):
+            self.d_sayfa.parcalar[0].configure(text=f"{self.sayfa_no + 1} / {len(self.sayfalar)}")
+            self.d_onceki.durum(etkin=self.sayfa_no > 0)
+            self.d_sonraki.durum(etkin=self.sayfa_no < len(self.sayfalar) - 1)
+
+    def _hazirla(self):
+        """Finishes reading and closes the small windows before leaving the page."""
+        self.bekle()
+        self.oneri_kapat()
+        self.panel_kapat()
+        self.sayfalar[self.sayfa_no] = self._sayfa_al()
+
+    def sayfa_git(self, no):
+        if not 0 <= no < len(self.sayfalar) or no == self.sayfa_no:
+            return
+        self._hazirla()
+        self._sayfa_ver(no)
+
+    def sayfa_ekle(self):
+        """A new empty page after this one, with the same background."""
+        self._hazirla()
+        self.sayfalar.insert(self.sayfa_no + 1, {"ogeler": [], "zemin": self.zemin, "gorus": (1.0, 0.0, 0.0)})
+        self.degisti = True
+        self._sayfa_ver(self.sayfa_no + 1)
+
+    def sayfa_sil(self, sor=True):
+        if len(self.sayfalar) == 1:
+            self.temizle()
+            return
+        if sor and self.ogeler and not self._diyalog(lambda: messagebox.askyesno(_("Akıllı Kalem"), _("Bu sayfa silinsin mi? Bu geri alınamaz."), parent=self.cubuk)):
+            return
+        self._hazirla()
+        del self.sayfalar[self.sayfa_no]
+        self.degisti = True
+        self._sayfa_ver(min(self.sayfa_no, len(self.sayfalar) - 1))
+
+    def _sayfa_paneli(self):
+        if self.panel:
+            self.panel_kapat()
+            return
+        p, ic = kutu_pencere(self.kok)
+        ic.configure(padx=6, pady=6)
+        for ad, is_ in ((_("Yeni sayfa ekle"), self.sayfa_ekle), (_("Bu sayfayı sil"), self.sayfa_sil)):
+            Dugme(ic, ad, is_=lambda is_=is_: (self.panel_kapat(), is_())).pack(fill="x", pady=1)
+        tk.Label(ic, text=_("Sayfa değiştir: Page Up / Page Down"), font=("Segoe UI", 9), bg=PANEL, fg=SOLUK).pack(fill="x", pady=(4, 0))
+        self._panel_goster(p, self.d_sayfa)
+
+    # ---- Saving and opening ----
+    def _diyalog(self, f):
+        """The input window covers the whole screen; it is hidden while a Windows dialog is open."""
+        self.girdi.withdraw()
+        try:
+            return f()
+        finally:
+            self.arac_sec(self.arac)
+
+    def _sayfalar(self):
+        self._hazirla()
+        return [{"ogeler": s["ogeler"], "zemin": s["zemin"], "gorus": s["gorus"]} for s in self.sayfalar]
+
+    def kaydet(self, farkli=False):
+        """Saves all pages; returns False if the user gave up."""
+        s = self._sayfalar()
+        yol = self.dosya_yolu
+        if farkli or not yol:
+            yol = self._diyalog(lambda: filedialog.asksaveasfilename(parent=self.cubuk, defaultextension=D.UZANTI, filetypes=[(_("Akıllı Kalem çalışması"), "*" + D.UZANTI)],
+                                                                     initialfile=f"{_('Akıllı Kalem')} {datetime.datetime.now():%Y-%m-%d %H.%M}{D.UZANTI}"))
+            if not yol:
+                return False
+        try:
+            D.kaydet(yol, s, self.sayfa_no)
+        except OSError as e:
+            self._diyalog(lambda: messagebox.showerror(_("Akıllı Kalem"), str(e), parent=self.cubuk))
+            return False
+        self.dosya_yolu, self.degisti = yol, False
+        return True
+
+    def _kaydetsin_mi(self):
+        """Before the work is replaced: True if it may go (saved, or the user does not want it)."""
+        if not (self.degisti or self.bekleyen) or not (self.ogeler or self.bekleyen or len(self.sayfalar) > 1 or any(s and s["ogeler"] for s in self.sayfalar)):
+            return True
+        c = self._diyalog(lambda: messagebox.askyesnocancel(_("Akıllı Kalem"), _("Çalışma kaydedilmedi. Önce kaydedilsin mi?"), parent=self.cubuk))
+        return c is not None and (not c or self.kaydet())
+
+    def ac(self, yol=None):
+        if not self._kaydetsin_mi():
+            return
+        yol = yol or self._diyalog(lambda: filedialog.askopenfilename(parent=self.cubuk, filetypes=[(_("Akıllı Kalem çalışması"), "*" + D.UZANTI)]))
+        if not yol:
+            return
+        try:
+            s, no = D.ac(yol)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self._diyalog(lambda: messagebox.showerror(_("Akıllı Kalem"), _("Dosya açılamadı:") + f"\n{e}", parent=self.cubuk))
+            return
+        self._hazirla()
+        self.cag += 1
+        self.sayfalar, self.dosya_yolu = s, yol
+        self._sayfa_ver(no)
+        self.degisti = False
+
+    def yeni(self):
+        if not self._kaydetsin_mi():
+            return
+        self._hazirla()
+        self.cag += 1
+        self.sayfalar, self.dosya_yolu = [{"ogeler": [], "zemin": self.zemin, "gorus": (1.0, 0.0, 0.0)}], None
+        self._sayfa_ver(0)
+        self.degisti = False
+
+    def pdf_kaydet(self, yol=None):
+        s = self._sayfalar()
+        ad = os.path.splitext(os.path.basename(self.dosya_yolu))[0] if self.dosya_yolu else f"{_('Akıllı Kalem')} {datetime.datetime.now():%Y-%m-%d %H.%M}"
+        yol = yol or self._diyalog(lambda: filedialog.asksaveasfilename(parent=self.cubuk, defaultextension=".pdf", filetypes=[(_("PDF belgesi"), "*.pdf")], initialfile=ad + ".pdf"))
+        if not yol:
+            return
+        l = [D.sayfa_resmi(p["ogeler"], ZEMINLER[p["zemin"]], (self.en, self.boy)) for p in s]
+        try:
+            D.pdf_yaz(yol, l)
+        except OSError as e:
+            self._diyalog(lambda: messagebox.showerror(_("Akıllı Kalem"), str(e), parent=self.cubuk))
+        finally:
+            for r, _k in l:
+                r.sil()
+
+    def _dosya_paneli(self):
+        if self.panel:
+            self.panel_kapat()
+            return
+        p, ic = kutu_pencere(self.kok)
+        ic.configure(padx=6, pady=6)
+        if self.dosya_yolu:
+            tk.Label(ic, text=os.path.basename(self.dosya_yolu) + (" •" if self.degisti else ""), font=("Segoe UI Semibold", 9), bg=PANEL, fg=SOLUK, anchor="w").pack(fill="x", pady=(0, 4))
+        for ad, is_ in ((_("Yeni çalışma"), self.yeni), (_("Aç… (Ctrl+O)"), self.ac), (_("Kaydet (Ctrl+S)"), self.kaydet), (_("Farklı kaydet…"), lambda: self.kaydet(True)),
+                        (_("PDF olarak kaydet…"), self.pdf_kaydet), (_("Ekranı resim olarak kaydet"), self.resim_kaydet)):
+            Dugme(ic, ad, is_=lambda is_=is_: (self.panel_kapat(), self.kok.after_idle(is_))).pack(fill="x", pady=1)
+        self._panel_goster(p, self.d_dosya)
+
+    # ---- Curtain ----
+    def perde_ac(self):
+        """Covers the screen; drag the bar to show it bit by bit."""
+        if self.perde:
+            K.ustunde_tut(self.cubuk, self.girdi)
+            self.perde.destroy()
+            self.perde = None
+            self.d_perde.durum(secili=False)
+            return
+        self.panel_kapat()
+        self.oneri_kapat()
+        p = self.perde = tk.Toplevel(self.kok, bg=PERDE)
+        p.overrideredirect(True)
+        p.attributes("-topmost", True)
+        o = self.olcek
+        cubuk = tk.Frame(p, bg=PERDE_KOLU, height=int(34 * o), cursor="sb_v_double_arrow")
+        cubuk.pack(side="bottom", fill="x")
+        yazi = tk.Label(cubuk, text="⇕  " + _("Perdeyi aşağı-yukarı sürükle"), font=("Segoe UI", 10), bg=PERDE_KOLU, fg="#D8E0DC", cursor="sb_v_double_arrow")
+        yazi.place(relx=.5, rely=.5, anchor="center")
+        kapat = tk.Label(cubuk, text="✕", font=("Segoe UI", 12), bg=PERDE_KOLU, fg="#D8E0DC", cursor="hand2", padx=12)
+        kapat.pack(side="left", fill="y")             # on the left: the toolbar is usually on the right
+        kapat.bind("<Button-1>", lambda e: self.perde_ac())
+        en_az = int(34 * o)
+
+        def boy(e):
+            p.geometry(f"{self.en}x{min(self.boy, max(en_az, e.y_root + en_az // 2))}+0+0")
+        for w in (cubuk, yazi):
+            w.bind("<B1-Motion>", boy)
+            w.bind("<ButtonRelease-1>", lambda e: self.cubuk.lift())
+        p.geometry(f"{self.en}x{self.boy}+0+0")
+        p.update()
+        K.odak_alma(p)                               # clicking the curtain does not take the keyboard away
+        # Windows order, bottom to top: input, drawings, curtain, toolbar (each window is bound above the one before).
+        K.ustunde_tut(p, self.goruntu)
+        K.ustunde_tut(self.cubuk, p)
+        p.lift()
+        self.cubuk.lift()
+        self.d_perde.durum(secili=True)
+
     # ---- Toolbar ----
     def _cubuk_kur(self):
         o = self.olcek
         self.cubuk, c = kutu_pencere(self.kok)
         tut = tk.Label(c, text=_("Akıllı Kalem"), font=("Segoe UI Semibold", 8), bg=UZERI, fg=YAZI, cursor="fleur", pady=3)
         tut.pack(fill="x")
+        self.d_surum = tk.Label(c, font=("Segoe UI Semibold", 8), bg="#DDF1E7", fg="#0B6B45", cursor="hand2", pady=2, wraplength=int(110 * o))
+        self.d_surum.bind("<Button-1>", lambda e: webbrowser.open(G.SAYFA))
+        self.d_surum_yer = tut
         yer = {}
         tut.bind("<Button-1>", lambda e: yer.update(x=e.x_root - self.cubuk.winfo_x(), y=e.y_root - self.cubuk.winfo_y()))
         tut.bind("<B1-Motion>", lambda e: self.cubuk.geometry(f"+{e.x_root - yer['x']}+{e.y_root - yer['y']}"))
@@ -617,7 +969,9 @@ class Uygulama:
         for a, simge, ad, ipucu in ((FARE, "\uE8B0", _("Fare"), _("Alttaki programları kullan (Esc). Kalem ile fare arasında geçiş: Ctrl+Alt+K")),
                                     (AKILLI, "\uE76D", _("Akıllı yazı"), _("Fareyle yaz, düzgün yazıya dönüşsün")), (KALEM, "\uE70F", _("Kalem"), _("Serbest çizim")),
                                     (FOSFOR, "\uE7E6", _("Fosforlu"), _("Yazının altını ya da üstünü boya")), (SEKIL, "\uE1D9", _("Şekil"), _("Çizgi, ok, dikdörtgen, daire, üçgen. Shift: düzgün çizer")),
-                                    (SILGI, "\uE75C", _("Silgi"), _("Öğenin bütününü ya da yalnızca değdiğin yeri siler. Tekerlek silgi boyunu değiştirir")), (TASI, "\uE7C2", _("Taşı"), _("Öğeyi sürükle. Yazıda fare tekerleği boyu değiştirir"))):
+                                    (SILGI, "\uE75C", _("Silgi"), _("Öğenin bütününü ya da yalnızca değdiğin yeri siler. Tekerlek silgi boyunu değiştirir")),
+                                    (TASI, "\uE7C2", _("Taşı"), _("Öğeyi sürükle. Yazıda fare tekerleği boyu değiştirir. Boş yeri sürüklersen sayfa kayar")),
+                                    (LAZER, "\uE81D", _("Lazer"), _("Dikkat çekmek için kırmızı nokta. Basılı tutup çizdiğin iz kendiliğinden kaybolur"))):
             d = Dugme(c, ad, simge, lambda a=a: self._arac_tik(a), ipucu, ("Segoe UI", 8), pay=(4, 4), olcek=o)
             d.pack(fill="x", padx=int(4 * o), pady=1)
             self.d_arac[a] = d
@@ -636,16 +990,49 @@ class Uygulama:
         alt.pack()
         dd = []
         for i, (simge, is_, ipucu) in enumerate((("\uE7A7", self.geri_al, _("Geri al (Ctrl+Z)")), ("\uE7A6", self.yinele, _("Yinele (Ctrl+Y)")), ("\uE7F4", self.zemin_degistir, _("Zemin: ekran, beyaz tahta, kara tahta")),
-                                                 ("\uE74D", self.temizle, _("Hepsini temizle (geri alınabilir)")), ("\uE74E", self.resim_kaydet, _("Ekranı resim olarak kaydet")), ("\uE713", self.ayar_ac, _("Ayarlar ve alıştırma")))):
-            d = Dugme(alt, simge=simge, is_=is_, ipucu=ipucu, pay=(6, 5), olcek=o)
-            d.grid(row=i // 2, column=i % 2, padx=1, pady=1)
+                                                 ("\uE74D", self.temizle, _("Hepsini temizle (geri alınabilir)")), ("\uE8E5", self._dosya_paneli, _("Dosya: kaydet, aç, PDF, resim")),
+                                                 ("\uE7B3", self.perde_ac, _("Perde: ekranı kapat, sürükleyerek yavaş yavaş aç")), ("\uE713", self.ayar_ac, _("Ayarlar ve alıştırma")))):
+            d = Dugme(alt, simge=simge, is_=is_, ipucu=ipucu, pay=(6, 4), olcek=o)
+            d.grid(row=i // 3, column=i % 3, padx=1, pady=1)
             dd.append(d)
-        self.d_geri, self.d_yinele, self.d_ayar = dd[0], dd[1], dd[5]
+        self.d_geri, self.d_yinele, self.d_dosya, self.d_perde, self.d_ayar = dd[0], dd[1], dd[4], dd[5], dd[6]
+        if self.perde:
+            self.d_perde.durum(secili=True)
+
+        def satir(ogeler):
+            f = tk.Frame(c, bg=PANEL)
+            f.pack(pady=(int(3 * o), 0))
+            l = []
+            for yazi, simge, is_, ipucu in ogeler:
+                d = Dugme(f, yazi, simge, is_, ipucu, ("Segoe UI", 8), pay=(3 if simge else 2, 2), olcek=o)
+                d.pack(side="left", padx=0)
+                l.append(d)
+            return l
+        self.d_onceki, self.d_sayfa, self.d_sonraki = satir(((None, "\uE76B", lambda: self.sayfa_git(self.sayfa_no - 1), _("Önceki sayfa (Page Up)")),
+                                                             ("1 / 1", None, self._sayfa_paneli, _("Sayfalar: yeni sayfa ekle, sayfayı sil")),
+                                                             (None, "\uE76C", lambda: self.sayfa_git(self.sayfa_no + 1), _("Sonraki sayfa (Page Down)"))))
+        self.d_uzak, self.d_yakin, self.d_yakinlas = satir(((None, "\uE71F", lambda: self.yakinlas(1 / 1.25), _("Uzaklaş (Ctrl + tekerlek, Ctrl -)")),
+                                      ("%100", None, self.gorus_sifirla, _("Gerçek boy, sayfanın başı (Ctrl+0)")),
+                                      (None, "\uE8A3", lambda: self.yakinlas(1.25), _("Yakınlaş (Ctrl + tekerlek, Ctrl +)"))))
+        for d in (self.d_onceki, self.d_sonraki, self.d_uzak, self.d_yakinlas):
+            for p in d.parcalar:
+                p.configure(font=("Segoe MDL2 Assets", 10))
+        self.d_yakin.parcalar[0].configure(text=_("%{}").format(round(100 * self.gorus[0])))
+        self._sayfa_yazisi()
+        self._surum_goster()
         Dugme(c, _("Kapat"), is_=self.cik, yazi_tipi=("Segoe UI", 9), pay=(4, 4), olcek=o).pack(fill="x", padx=int(4 * o), pady=int(4 * o))
         self.cubuk.update_idletasks()
         self.cubuk.geometry(f"+{self.en - self.cubuk.winfo_reqwidth() - int(12 * o)}+{max(0, (self.boy - self.cubuk.winfo_reqheight()) // 2)}")
         self.cubuk.deiconify()
         self.panel = None
+
+    def _surum_goster(self):
+        """A newer version on GitHub: a small green note under the title; clicking it opens the download page."""
+        if self.yeni_surum and self.ayar["guncelleme"]:
+            self.d_surum.configure(text="⬆ " + _("Yeni sürüm {} var. İndirmek için tıkla").format(self.yeni_surum))
+            self.d_surum.pack(fill="x", after=self.d_surum_yer)
+        else:
+            self.d_surum.pack_forget()
 
     def _arac_tik(self, a):
         ac = a in (SEKIL, SILGI) and not self.panel
@@ -762,6 +1149,13 @@ class Uygulama:
         surgu("kalinlik", 1, 16, 1)
         baslik(_("Dönüştürmeden önce bekleme (saniye)"))
         surgu("bekleme", .4, 2, .1)
+
+        def guncel(v):
+            self.ayar["guncelleme"] = v
+            self.ayar_yaz()
+            self._surum_goster()
+        baslik(_("Yeni sürümü denetle (günde bir kez)") + f"  ·  {_('Sürüm')} {G.SURUM}")
+        secim([(_("Açık"), True, u), (_("Kapalı"), False, u)], self.ayar["guncelleme"], guncel)
         Dugme(ic, _("Alıştırma: yazımı öğret, doğruluğu ölç"), is_=self.alistirma_ac, zemin=UZERI, pay=(8, 8)).pack(fill="x", pady=(12, 4))
         tk.Label(ic, text=_("Yanlış okunan yazıya sağ tıkla ve doğrusunu yaz. Program bunu hatırlar."), font=("Segoe UI", 9), bg=PANEL, fg=SOLUK, wraplength=int(260 * self.olcek), justify="left").pack(fill="x")
         self._panel_goster(p, self.d_ayar)
@@ -816,10 +1210,9 @@ class Uygulama:
         hata_yaz("".join(traceback.format_exception(*a)))
 
     def cik(self, sor=True):
-        self.girdi.withdraw()
-        if sor and (self.ogeler or self.bekleyen) and not messagebox.askyesno(_("Akıllı Kalem"), _("Ekrandaki yazılar kaydedilmedi. Program kapatılsın mı?"), parent=self.cubuk):
-            self.arac_sec(self.arac)
+        if sor and not self._kaydetsin_mi():
             return
+        self.girdi.withdraw()
         self.ayar_yaz()
         self.motor.ogrenme.bekle()
         self.motor.windows.kapat()

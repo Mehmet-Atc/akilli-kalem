@@ -5,14 +5,20 @@ and replaces it with neat handwriting that looks the same every time. It works o
 
 The menus and the recognition are available in **English** and **Turkish**.
 
-## Requirements
-- Windows 10 or 11
-- [Python 3.12 or newer](https://www.python.org/downloads/)
-- Recommended: `pip install numpy` (faster, and learns your writing better; the program also runs without it)
+## Getting started (nothing to install)
+1. Download **AkilliKalem-Windows.zip** from the [latest release](https://github.com/Mehmet-Atc/akilli-kalem/releases/latest).
+2. Extract it (right-click → *Extract All*). Do not run it from inside the zip.
+3. Double-click **`AkilliKalem.cmd`**. The toolbar opens on the right side of the screen.
+4. Optional: double-click `Masaustune-kisayol.cmd` to put a shortcut on the desktop.
 
-## Getting started
-Download the code (**Code → Download ZIP**), extract it and double-click `AkilliKalem.pyw`.
-The toolbar opens on the right side of the screen.
+The ready-to-run zip contains its own copy of Python 3.12 (with tkinter and numpy), so you do not need to install anything.
+Windows 10 or 11 is needed.
+
+**With your own Python instead:** download the code (**Code → Download ZIP**), install
+[Python 3.12 or newer](https://www.python.org/downloads/) (recommended: `pip install numpy`) and double-click `AkilliKalem.pyw`.
+
+When a new version comes out, a small green note appears under the toolbar title; click it to open the download page.
+The program checks the version number on GitHub at most once a day and sends nothing about you; you can turn this off in the settings.
 
 The program starts in Turkish on a Turkish Windows and in English everywhere else.
 You can change the menu language and the writing language separately in the settings (gear button).
@@ -37,6 +43,16 @@ Smart Pen reads math as well: digits, `+ − × ÷ = ( ) / % , .`, the symbols `
 **Powers:** write the exponent small and raised, right after the base: `x²`, `2⁵`, `10⁴`, `aⁿ`.
 You can also add it later, after the base has already turned into neat text.
 
+**Subscripts:** after a short pause, write a small digit (or n, i, x, k, m, a, t) lowered, right after the text: `x₁`, `aₙ`, `H₂`.
+
+**Fractions:** write the numerator, draw a flat line under it, then write the denominator under the line.
+You can write it all in one go, or pause between the parts; the numerator and denominator are centred over a neat bar.
+A line drawn under text after a pause first looks like an underline, and becomes a fraction when you write under it.
+Signs made of lines over each other (`= ≤ ≥ ± ÷`) and letters with flat strokes (`E T F Z 2 5 7`) are not taken for fractions.
+
+**Roots:** draw the root sign with a long bar on top and write the expression under the bar: `√25`, `√x`, `√(x+1)`, `2√9`.
+The bar of a neat root always covers what is under it.
+
 ## Choosing what to practise
 In the Practice window, **Choose what to practise…** lets you pick groups (small letters, capitals, digits,
 math symbols, the characters that were misread before) or single characters. The choice is remembered.
@@ -48,10 +64,21 @@ math symbols, the characters that were misread before) or single characters. The
 | Pen, Highlighter | Freehand drawing without conversion |
 | Shape | Line, arrow, rectangle, ellipse, triangle (Shift: perfect proportions) |
 | Eraser | Erases **whole items** or **only the part you touch**, with adjustable size (slider or mouse wheel) |
-| Move | Drag items; on text the mouse wheel changes the size |
-| Small buttons | Undo (Ctrl+Z), redo (Ctrl+Y), whiteboard / blackboard, clear, save picture, settings |
+| Move | Drag items; on text the mouse wheel changes the size. Drag an empty place to move the page |
+| Laser | A red dot to point at things. Hold the button and draw: the trace fades away by itself and leaves nothing on the page |
+| Small buttons | Undo (Ctrl+Z), redo (Ctrl+Y), whiteboard / blackboard, clear, file, curtain, settings |
 
 Ctrl+Alt+K switches between pen and mouse from anywhere.
+
+### Saving, pages and zoom
+- **File** button: new work, open (Ctrl+O), save (Ctrl+S), save as, **save as PDF** (one page per page), save the screen as a picture.
+  Work is saved as an `.akalem` file with every page; opened text can still be continued and corrected.
+  Closing the program with unsaved work asks whether to save it first.
+- **Pages:** the arrows under the buttons go to the previous and next page (Page Up / Page Down). Click the page number to add a new page or delete one.
+  Each page keeps its own background, zoom and undo history.
+- **Zoom:** Ctrl + mouse wheel zooms where the mouse is; the magnifier buttons and Ctrl + / Ctrl − also zoom, and the percentage (or Ctrl+0)
+  goes back to actual size. Writing while zoomed in gives smaller, finer text; the pen looks equally thick at any zoom.
+- **Curtain** (eye button): covers the screen. Drag the bar at its bottom to show the screen bit by bit; ✕ or the button again removes it.
 
 ## How accurate is it?
 Measured on computer-generated mouse-like writing in four handwriting styles the test model had never seen, with a known line height.
@@ -90,8 +117,10 @@ Comments are in English; most names in the code are Turkish.
 
 - `python test/olcum.py model/sakli.bin` measures accuracy on unseen handwriting styles.
 - `python test/uygulama_testi.py <folder>` and `python test/gercek_fare_testi.py <picture.png>` test the application.
+- `python test/yeni_ozellikler_testi.py <folder>` tests zoom, pages, saving, PDF, laser, curtain and the update note.
+- `python test/yapilar_testi.py <folder> [rounds]` measures fractions, roots and subscripts; `python test/yapilar_karsilastirma.py` checks that they do not change ordinary writing.
 - `python egitim/egit.py model/harfler.bin 560` trains the model again (needs numpy and pygame).
-- `python paketle.py` creates the zip for sharing in `dist/`.
+- `python paketle.py` creates the zips for sharing in `dist/`: the program only, and the ready-to-run one with Python inside (run it with a Windows Python 3.12 that has numpy).
 
 ## License and credit
 Copyright 2026 Mehmet Atıcı. All rights reserved.
@@ -99,3 +128,4 @@ Copyright 2026 Mehmet Atıcı. All rights reserved.
 Smart Pen is free to use, and you may share complete, unmodified copies free of charge. Wherever you publish, offer or present it, you must name **Mehmet Atıcı** as the developer and keep the license. Copies must also link to this page. Modified versions may not be published without permission. The full terms are in [LICENSE](LICENSE).
 
 The program runs on software made by others (Python, numpy, Windows components), which is covered by its own licenses.
+The ready-to-run zip includes Python 3.12 and numpy unchanged; their licenses are in `python/LICENSE.txt` and in the numpy folder.
